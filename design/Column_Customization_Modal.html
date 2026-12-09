@@ -1,0 +1,498 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Column Customization Modal — Slate</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="1d31241cfb407db7===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#CD2A1F',
+        'on-primary': '#FFFFFF',
+        'primary-soft': '#FFEEEB',
+        'on-primary-soft': '#1E2229',
+        'secondary': '#2D3137',
+        'on-secondary': '#FFFFFF',
+        'tertiary': '#20A27F',
+        'on-tertiary': '#292929',
+        'background': '#FAFBFD',
+        'on-background': '#1E2229',
+        'surface': '#FFFFFF',
+        'on-surface': '#1E2229',
+        'surface-2': '#F4F5F8',
+        'on-surface-2': '#1E2229',
+        'ink': '#1E2229',
+        'ink-2': '#62666D',
+        'line': '#DEE1E6',
+        'inverse': '#22262D',
+        'on-inverse': '#FFFFFF',
+        'success': '#217B44',
+        'on-success': '#FFFFFF',
+        'warning': '#AB6C00',
+        'on-warning': '#0D0D0D',
+        'danger': '#BE423F',
+        'on-danger': '#FFFFFF',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '6px',
+        'md': '8px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '24px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'headline': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.4px', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'headline-sm': ['15px', { lineHeight: '22px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '600' }],
+        'mono-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.5px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '180ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-background text-ink font-body antialiased">
+  <div class="relative min-h-screen w-full flex items-center justify-center p-page-margin">
+    <!-- Dimmed Dashboard Backdrop -->
+    <div aria-hidden="true" class="fixed inset-0 bg-background opacity-50 pointer-events-none"></div>
+    <div aria-hidden="true" class="fixed inset-0 bg-ink/40 pointer-events-none"></div>
+
+    <!-- Centered Modal Dialog -->
+    <section role="dialog" aria-modal="true" aria-labelledby="modal-title" data-component-id="modal-dialog" data-component-type="modal" data-component-variant="standard" class="relative z-10 w-full max-w-4xl bg-surface border border-line rounded-lg flex flex-col">
+      <!-- Modal Header -->
+      <header class="px-gutter-lg py-gutter-md border-b border-line flex items-center justify-between gap-gutter-md">
+        <div class="flex flex-col gap-gutter-xs">
+          <h1 id="modal-title" class="font-headline text-headline-md text-ink" data-design-text-token="headline-md">Customize Columns</h1>
+          <p class="font-body text-body-sm text-ink-2" data-design-text-token="body-sm">Show, hide, or reorder columns displayed in the order spreadsheet.</p>
+        </div>
+        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Close modal" class="inline-flex items-center justify-center w-9 h-9 rounded bg-surface text-ink-2 border border-line hover:bg-surface-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-lg" aria-hidden="true">close</span>
+        </button>
+      </header>
+
+      <!-- Modal Toolbar -->
+      <div class="px-gutter-lg py-3 bg-surface-2 border-b border-line flex flex-wrap items-center justify-between gap-gutter-sm">
+        <div class="relative flex items-center flex-1 min-w-48">
+          <span class="material-symbols-outlined text-ink-2 text-lg absolute left-2.5 pointer-events-none" aria-hidden="true">search</span>
+          <input id="column-filter-input" type="search" aria-label="Filter columns" placeholder="Filter columns" class="w-full pl-9 pr-3 py-1.5 rounded bg-surface border border-line text-body-sm font-body text-ink placeholder:text-ink-2 focus:border-primary focus:ring-1 focus:ring-primary">
+        </div>
+        <div class="flex items-center gap-gutter-sm">
+          <button id="select-all-cols-btn" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center gap-gutter-xs px-3 py-1.5 rounded bg-surface text-ink border border-line hover:bg-surface-2 transition-colors duration-state-change ease-state-change">
+            <span class="font-label text-label-md" data-design-text-token="label-md">Select All</span>
+          </button>
+          <button id="reset-default-cols-btn" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center gap-gutter-xs px-3 py-1.5 rounded bg-surface text-ink border border-line hover:bg-surface-2 transition-colors duration-state-change ease-state-change">
+            <span class="font-label text-label-md" data-design-text-token="label-md">Reset Default</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Column Checklist (38 columns, unclipped 3-column grid) -->
+      <div id="column-checklist" class="p-gutter-lg grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-gutter-sm">
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Order No.</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface-2 border border-line cursor-not-allowed">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked disabled class="col-checkbox rounded-sm border-line text-primary focus:ring-primary opacity-70">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">No.</span>
+          </span>
+          <span class="font-mono text-mono-sm text-ink-2" data-design-text-token="mono-sm">Pinned</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Date</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Facebook Name</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Customer Name</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Address</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Telephone</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Remark</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Courier</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Tracking Number</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Sorting Code</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Sorting Code 2</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Sorting Code 4</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Sorting Code 5</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Dst Store Name</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Total Quantity</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Amount</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Discount</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Delivery fee</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Total</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Bank Account</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Transferred</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Transfer Time</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Attached Slips Time</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Have Deposit</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Deposit</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Product Code</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Description</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Comment</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Quantity</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Price</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Date/Time</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Printed</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Checkout</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Checkout Time</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Product Stock Code</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Account ID</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+
+        <label class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded bg-surface border border-line hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+          <span class="inline-flex items-center gap-gutter-sm">
+            <input type="checkbox" checked class="col-checkbox rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-label text-label-md text-ink" data-design-text-token="label-md">Page ID</span>
+          </span>
+          <span class="material-symbols-outlined text-ink-2 text-lg" aria-hidden="true">drag_indicator</span>
+        </label>
+      </div>
+
+      <!-- Modal Footer -->
+      <footer class="px-gutter-lg py-gutter-md bg-surface-2 border-t border-line rounded-b-lg flex flex-wrap items-center justify-between gap-gutter-md">
+        <span id="visible-columns-count" class="font-mono text-mono-sm text-ink-2 tabular-nums" data-design-text-token="mono-sm">38 of 38 columns visible</span>
+        <div class="flex items-center gap-gutter-sm">
+          <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center px-3 py-1.5 rounded bg-surface text-ink border border-line hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary transition-colors duration-state-change ease-state-change">
+            <span class="font-label text-label-md" data-design-text-token="label-md">Cancel</span>
+          </button>
+          <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center px-3 py-1.5 rounded bg-primary text-on-primary hover:bg-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change">
+            <span class="font-label text-label-md" data-design-text-token="label-md">Apply Columns</span>
+          </button>
+        </div>
+      </footer>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      const filterInput = document.getElementById('column-filter-input');
+      const checklist = document.getElementById('column-checklist');
+      const countLabel = document.getElementById('visible-columns-count');
+      const selectAllBtn = document.getElementById('select-all-cols-btn');
+      const resetBtn = document.getElementById('reset-default-cols-btn');
+
+      function updateCount() {
+        if (!checklist || !countLabel) return;
+        const boxes = checklist.querySelectorAll('.col-checkbox');
+        const checked = Array.from(boxes).filter(function (b) { return b.checked; }).length;
+        countLabel.textContent = checked + ' of ' + boxes.length + ' columns visible';
+      }
+
+      if (checklist) {
+        checklist.addEventListener('change', updateCount);
+      }
+
+      if (filterInput && checklist) {
+        filterInput.addEventListener('input', function () {
+          const q = filterInput.value.trim().toLowerCase();
+          checklist.querySelectorAll('label').forEach(function (item) {
+            const text = item.textContent.toLowerCase();
+            item.style.display = !q || text.includes(q) ? '' : 'none';
+          });
+        });
+      }
+
+      if (selectAllBtn && checklist) {
+        selectAllBtn.addEventListener('click', function () {
+          checklist.querySelectorAll('.col-checkbox').forEach(function (b) { b.checked = true; });
+          updateCount();
+        });
+      }
+
+      if (resetBtn && checklist) {
+        resetBtn.addEventListener('click', function () {
+          checklist.querySelectorAll('.col-checkbox').forEach(function (b) { b.checked = true; });
+          updateCount();
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

@@ -1,0 +1,396 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSharedWorkspace(workspaceId) {
+      return workspaceId == 'public-shared';
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.uid == userId;
+    }
+
+    function isValidSharedWorkspaceState(data, workspaceId) {
+      return data.keys().hasAll([
+          'workspaceId',
+          'pulledOrderNos',
+          'columns',
+          'dateFilter',
+          'selectedIds',
+          'sourceOrder',
+          'hasInitialized',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId',
+          'pulledOrderNos',
+          'columns',
+          'dateFilter',
+          'selectedIds',
+          'sourceOrder',
+          'hasInitialized',
+          'updatedAt'
+        ]) &&
+        data.workspaceId is string &&
+        data.workspaceId.size() <= 64 &&
+        data.workspaceId == workspaceId &&
+        data.pulledOrderNos is list &&
+        data.pulledOrderNos.size() <= 2000 &&
+        (data.pulledOrderNos.size() == 0 || data.pulledOrderNos[0] is string) &&
+        data.columns is list &&
+        data.columns.size() <= 50 &&
+        (data.columns.size() == 0 || data.columns[0] is map) &&
+        data.dateFilter is string &&
+        data.dateFilter.size() <= 64 &&
+        data.selectedIds is list &&
+        data.selectedIds.size() <= 2000 &&
+        (data.selectedIds.size() == 0 || data.selectedIds[0] is string) &&
+        data.sourceOrder is list &&
+        data.sourceOrder.size() <= 20 &&
+        (data.sourceOrder.size() == 0 || data.sourceOrder[0] is string) &&
+        data.hasInitialized is bool &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidSharedExcelSourceMeta(data, workspaceId) {
+      return data.keys().hasAll([
+          'workspaceId',
+          'filename',
+          'isDefault',
+          'rowCount',
+          'chunkCount',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId',
+          'filename',
+          'isDefault',
+          'rowCount',
+          'chunkCount',
+          'updatedAt'
+        ]) &&
+        data.workspaceId is string &&
+        data.workspaceId.size() <= 64 &&
+        data.workspaceId == workspaceId &&
+        data.filename is string &&
+        data.filename.size() >= 1 &&
+        data.filename.size() <= 260 &&
+        data.isDefault is bool &&
+        data.rowCount is int &&
+        data.rowCount >= 0 &&
+        data.rowCount <= 100000 &&
+        data.chunkCount is int &&
+        data.chunkCount >= 0 &&
+        data.chunkCount <= 500 &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidSharedExcelSourceChunk(data, workspaceId) {
+      return data.keys().hasAll([
+          'workspaceId',
+          'chunkIndex',
+          'rows',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId',
+          'chunkIndex',
+          'rows',
+          'updatedAt'
+        ]) &&
+        data.workspaceId is string &&
+        data.workspaceId.size() <= 64 &&
+        data.workspaceId == workspaceId &&
+        data.chunkIndex is int &&
+        data.chunkIndex >= 0 &&
+        data.chunkIndex <= 500 &&
+        data.rows is list &&
+        data.rows.size() <= 250 &&
+        (data.rows.size() == 0 || data.rows[0] is map) &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidUserWorkspaceState(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'pulledOrderNos',
+          'columns',
+          'dateFilter',
+          'selectedIds',
+          'sourceOrder',
+          'hasInitialized',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'pulledOrderNos',
+          'columns',
+          'dateFilter',
+          'selectedIds',
+          'sourceOrder',
+          'hasInitialized',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string &&
+        data.ownerId.size() <= 128 &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.pulledOrderNos is list &&
+        data.pulledOrderNos.size() <= 2000 &&
+        (data.pulledOrderNos.size() == 0 || data.pulledOrderNos[0] is string) &&
+        data.columns is list &&
+        data.columns.size() <= 50 &&
+        (data.columns.size() == 0 || data.columns[0] is map) &&
+        data.dateFilter is string &&
+        data.dateFilter.size() <= 64 &&
+        data.selectedIds is list &&
+        data.selectedIds.size() <= 2000 &&
+        (data.selectedIds.size() == 0 || data.selectedIds[0] is string) &&
+        data.sourceOrder is list &&
+        data.sourceOrder.size() <= 20 &&
+        (data.sourceOrder.size() == 0 || data.sourceOrder[0] is string) &&
+        data.hasInitialized is bool &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidUserExcelSourceMeta(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'filename',
+          'isDefault',
+          'rowCount',
+          'chunkCount',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'filename',
+          'isDefault',
+          'rowCount',
+          'chunkCount',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string &&
+        data.ownerId.size() <= 128 &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.filename is string &&
+        data.filename.size() >= 1 &&
+        data.filename.size() <= 260 &&
+        data.isDefault is bool &&
+        data.rowCount is int &&
+        data.rowCount >= 0 &&
+        data.rowCount <= 100000 &&
+        data.chunkCount is int &&
+        data.chunkCount >= 0 &&
+        data.chunkCount <= 500 &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidUserExcelSourceChunk(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'chunkIndex',
+          'rows',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'chunkIndex',
+          'rows',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string &&
+        data.ownerId.size() <= 128 &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.chunkIndex is int &&
+        data.chunkIndex >= 0 &&
+        data.chunkIndex <= 500 &&
+        data.rows is list &&
+        data.rows.size() <= 250 &&
+        (data.rows.size() == 0 || data.rows[0] is map) &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
+    match /workspaces/{workspaceId}/state/{docId} {
+      allow get: if isSharedWorkspace(workspaceId) && docId == 'state';
+      allow list: if false;
+      allow create: if isSharedWorkspace(workspaceId) &&
+        docId == 'state' &&
+        isValidSharedWorkspaceState(incoming(), workspaceId);
+      allow update: if isSharedWorkspace(workspaceId) &&
+        docId == 'state' &&
+        isValidSharedWorkspaceState(incoming(), workspaceId) &&
+        incoming().workspaceId == existing().workspaceId &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['pulledOrderNos', 'selectedIds', 'dateFilter', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['columns', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['sourceOrder', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'pulledOrderNos',
+            'columns',
+            'dateFilter',
+            'selectedIds',
+            'sourceOrder',
+            'hasInitialized',
+            'updatedAt'
+          ])
+        );
+      allow delete: if isSharedWorkspace(workspaceId) && docId == 'state';
+    }
+
+    match /workspaces/{workspaceId}/sources/{sourceId} {
+      allow get: if isSharedWorkspace(workspaceId) && isValidId(sourceId);
+      allow list: if isSharedWorkspace(workspaceId) && existing().workspaceId == workspaceId;
+      allow create: if isSharedWorkspace(workspaceId) &&
+        isValidId(sourceId) &&
+        isValidSharedExcelSourceMeta(incoming(), workspaceId);
+      allow update: if isSharedWorkspace(workspaceId) &&
+        isValidId(sourceId) &&
+        isValidSharedExcelSourceMeta(incoming(), workspaceId) &&
+        incoming().workspaceId == existing().workspaceId &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'filename',
+          'isDefault',
+          'rowCount',
+          'chunkCount',
+          'updatedAt'
+        ]);
+      allow delete: if isSharedWorkspace(workspaceId) && isValidId(sourceId);
+
+      match /chunks/{chunkId} {
+        allow get: if isSharedWorkspace(workspaceId) &&
+          isValidId(sourceId) &&
+          isValidId(chunkId);
+        allow list: if isSharedWorkspace(workspaceId) && existing().workspaceId == workspaceId;
+        allow create: if isSharedWorkspace(workspaceId) &&
+          isValidId(sourceId) &&
+          isValidId(chunkId) &&
+          isValidSharedExcelSourceChunk(incoming(), workspaceId) &&
+          existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/sources/$(sourceId)) &&
+          getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/sources/$(sourceId)).data.workspaceId == workspaceId;
+        allow update: if isSharedWorkspace(workspaceId) &&
+          isValidId(sourceId) &&
+          isValidId(chunkId) &&
+          isValidSharedExcelSourceChunk(incoming(), workspaceId) &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().chunkIndex == existing().chunkIndex &&
+          existsAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/sources/$(sourceId)) &&
+          getAfter(/databases/$(database)/documents/workspaces/$(workspaceId)/sources/$(sourceId)).data.workspaceId == workspaceId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['rows', 'updatedAt']);
+        allow delete: if isSharedWorkspace(workspaceId) &&
+          isValidId(sourceId) &&
+          isValidId(chunkId);
+      }
+    }
+
+    match /users/{userId}/workspace/{docId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && docId == 'state';
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        docId == 'state' &&
+        isValidUserWorkspaceState(incoming(), userId);
+      allow update: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        docId == 'state' &&
+        isValidUserWorkspaceState(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['pulledOrderNos', 'selectedIds', 'dateFilter', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['columns', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['sourceOrder', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'pulledOrderNos',
+            'columns',
+            'dateFilter',
+            'selectedIds',
+            'sourceOrder',
+            'hasInitialized',
+            'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && docId == 'state';
+    }
+
+    match /users/{userId}/sources/{sourceId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(sourceId);
+      allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(sourceId) &&
+        isValidUserExcelSourceMeta(incoming(), userId);
+      allow update: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(sourceId) &&
+        isValidUserExcelSourceMeta(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'filename',
+          'isDefault',
+          'rowCount',
+          'chunkCount',
+          'updatedAt'
+        ]);
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(sourceId);
+
+      match /chunks/{chunkId} {
+        allow get: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(sourceId) &&
+          isValidId(chunkId);
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(sourceId) &&
+          isValidId(chunkId) &&
+          isValidUserExcelSourceChunk(incoming(), userId) &&
+          existsAfter(/databases/$(database)/documents/users/$(userId)/sources/$(sourceId)) &&
+          getAfter(/databases/$(database)/documents/users/$(userId)/sources/$(sourceId)).data.ownerId == request.auth.uid;
+        allow update: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(sourceId) &&
+          isValidId(chunkId) &&
+          isValidUserExcelSourceChunk(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().chunkIndex == existing().chunkIndex &&
+          existsAfter(/databases/$(database)/documents/users/$(userId)/sources/$(sourceId)) &&
+          getAfter(/databases/$(database)/documents/users/$(userId)/sources/$(sourceId)).data.ownerId == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['rows', 'updatedAt']);
+        allow delete: if isVerifiedOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(sourceId) &&
+          isValidId(chunkId);
+      }
+    }
+  }
+}

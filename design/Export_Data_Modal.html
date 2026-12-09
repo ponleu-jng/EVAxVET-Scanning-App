@@ -1,0 +1,243 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Export Data Modal — Slate</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="1d31241cfb407db7===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#CD2A1F',
+        'on-primary': '#FFFFFF',
+        'primary-soft': '#FFEEEB',
+        'on-primary-soft': '#1E2229',
+        'secondary': '#2D3137',
+        'on-secondary': '#FFFFFF',
+        'tertiary': '#20A27F',
+        'on-tertiary': '#292929',
+        'background': '#FAFBFD',
+        'on-background': '#1E2229',
+        'surface': '#FFFFFF',
+        'on-surface': '#1E2229',
+        'surface-2': '#F4F5F8',
+        'on-surface-2': '#1E2229',
+        'ink': '#1E2229',
+        'ink-2': '#62666D',
+        'line': '#DEE1E6',
+        'inverse': '#22262D',
+        'on-inverse': '#FFFFFF',
+        'success': '#217B44',
+        'on-success': '#FFFFFF',
+        'warning': '#AB6C00',
+        'on-warning': '#0D0D0D',
+        'danger': '#BE423F',
+        'on-danger': '#FFFFFF',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '6px',
+        'md': '8px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '24px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'headline': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.4px', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'headline-sm': ['15px', { lineHeight: '22px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '600' }],
+        'mono-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.5px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '180ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-background text-ink font-body antialiased">
+  <div class="relative min-h-screen w-full flex items-center justify-center p-page-margin">
+    <!-- Dimmed Backdrop -->
+    <div aria-hidden="true" class="fixed inset-0 bg-background opacity-50 pointer-events-none"></div>
+    <div aria-hidden="true" class="fixed inset-0 bg-ink/40 pointer-events-none"></div>
+
+    <!-- Centered Export Modal Dialog -->
+    <section role="dialog" aria-modal="true" aria-labelledby="export-modal-title" data-component-id="modal-dialog" data-component-type="modal" data-component-variant="standard" class="relative z-10 w-full max-w-xl bg-surface border border-line rounded-lg flex flex-col">
+      <!-- Modal Header -->
+      <header class="px-gutter-lg py-gutter-md border-b border-line flex items-center justify-between gap-gutter-md">
+        <div class="flex flex-col gap-gutter-xs">
+          <h1 id="export-modal-title" class="font-headline text-headline-md text-ink" data-design-text-token="headline-md">Export Data</h1>
+          <p class="font-body text-body-sm text-ink-2" data-design-text-token="body-sm">Choose file format, row scope, and columns to include in the export.</p>
+        </div>
+        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Close modal" class="inline-flex items-center justify-center w-9 h-9 rounded bg-surface text-ink-2 border border-line hover:bg-surface-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-lg" aria-hidden="true">close</span>
+        </button>
+      </header>
+
+      <!-- Modal Body -->
+      <div class="p-gutter-lg flex flex-col gap-gutter-lg">
+        <!-- File Format -->
+        <fieldset class="flex flex-col gap-gutter-sm">
+          <legend class="font-label text-label-md text-ink" data-design-text-token="label-md">File Format</legend>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-gutter-sm">
+            <label class="format-card flex flex-col gap-gutter-xs p-3 rounded border border-primary bg-primary-soft cursor-pointer transition-colors duration-state-change ease-state-change">
+              <div class="flex items-center justify-between gap-gutter-xs">
+                <span class="font-mono text-mono-md text-primary" data-design-text-token="mono-md">.xlsx</span>
+                <input type="radio" name="export-format" value="xlsx" checked class="text-primary border-line focus:ring-primary">
+              </div>
+              <span class="font-body text-body-sm text-ink-2" data-design-text-token="body-sm">Excel Workbook</span>
+            </label>
+
+            <label class="format-card flex flex-col gap-gutter-xs p-3 rounded border border-line bg-surface hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+              <div class="flex items-center justify-between gap-gutter-xs">
+                <span class="font-mono text-mono-md text-ink" data-design-text-token="mono-md">.csv</span>
+                <input type="radio" name="export-format" value="csv" class="text-primary border-line focus:ring-primary">
+              </div>
+              <span class="font-body text-body-sm text-ink-2" data-design-text-token="body-sm">Comma-Separated</span>
+            </label>
+
+            <label class="format-card flex flex-col gap-gutter-xs p-3 rounded border border-line bg-surface hover:bg-surface-2 cursor-pointer transition-colors duration-state-change ease-state-change">
+              <div class="flex items-center justify-between gap-gutter-xs">
+                <span class="font-mono text-mono-md text-ink" data-design-text-token="mono-md">.tsv</span>
+                <input type="radio" name="export-format" value="tsv" class="text-primary border-line focus:ring-primary">
+              </div>
+              <span class="font-body text-body-sm text-ink-2" data-design-text-token="body-sm">Tab-Separated</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <!-- Row Scope & Column Scope -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+          <fieldset class="flex flex-col gap-gutter-sm">
+            <legend class="font-label text-label-md text-ink" data-design-text-token="label-md">Row Scope</legend>
+            <div class="flex flex-col gap-gutter-xs">
+              <label class="flex items-center gap-gutter-sm px-3 py-2 rounded border border-line bg-surface hover:bg-surface-2 cursor-pointer">
+                <input type="radio" name="row-scope" value="all" checked class="text-primary border-line focus:ring-primary">
+                <span class="font-body text-body-sm text-ink" data-design-text-token="body-sm">All orders (12)</span>
+              </label>
+              <label class="flex items-center gap-gutter-sm px-3 py-2 rounded border border-line bg-surface hover:bg-surface-2 cursor-pointer">
+                <input type="radio" name="row-scope" value="filtered" class="text-primary border-line focus:ring-primary">
+                <span class="font-body text-body-sm text-ink" data-design-text-token="body-sm">Filtered view (12)</span>
+              </label>
+              <label class="flex items-center gap-gutter-sm px-3 py-2 rounded border border-line bg-surface-2 cursor-not-allowed">
+                <input type="radio" name="row-scope" value="selected" disabled class="text-primary border-line focus:ring-primary opacity-60">
+                <span class="font-body text-body-sm text-ink-2" data-design-text-token="body-sm">Selected rows (0)</span>
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset class="flex flex-col gap-gutter-sm">
+            <legend class="font-label text-label-md text-ink" data-design-text-token="label-md">Columns</legend>
+            <div class="flex flex-col gap-gutter-xs">
+              <label class="flex items-center gap-gutter-sm px-3 py-2 rounded border border-line bg-surface hover:bg-surface-2 cursor-pointer">
+                <input type="radio" name="col-scope" value="visible" checked class="text-primary border-line focus:ring-primary">
+                <span class="font-body text-body-sm text-ink" data-design-text-token="body-sm">Visible columns (38)</span>
+              </label>
+              <label class="flex items-center gap-gutter-sm px-3 py-2 rounded border border-line bg-surface hover:bg-surface-2 cursor-pointer">
+                <input type="radio" name="col-scope" value="all" class="text-primary border-line focus:ring-primary">
+                <span class="font-body text-body-sm text-ink" data-design-text-token="body-sm">All 38 columns</span>
+              </label>
+            </div>
+          </fieldset>
+        </div>
+
+        <!-- File Name & Summary Option -->
+        <div class="flex flex-col gap-gutter-sm">
+          <label for="export-filename-input" class="font-label text-label-md text-ink" data-design-text-token="label-md">File Name</label>
+          <input id="export-filename-input" type="text" value="orders-export-2026-12-02.xlsx" class="w-full px-3 py-2 rounded bg-surface-2 border border-line font-mono text-mono-sm text-ink focus:border-primary focus:ring-1 focus:ring-primary">
+          <label class="inline-flex items-center gap-gutter-sm cursor-pointer pt-1">
+            <input type="checkbox" checked class="rounded-sm border-line text-primary focus:ring-primary">
+            <span class="font-body text-body-sm text-ink-2" data-design-text-token="body-sm">Include summary totals row (Total Package, Amount, Transferred, COD)</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Modal Footer -->
+      <footer class="px-gutter-lg py-gutter-md bg-surface-2 border-t border-line rounded-b-lg flex flex-wrap items-center justify-between gap-gutter-md">
+        <span class="font-mono text-mono-sm text-ink-2 tabular-nums" data-design-text-token="mono-sm">Estimated size: ~4.2 KB</span>
+        <div class="flex items-center gap-gutter-sm">
+          <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center px-3 py-1.5 rounded bg-surface text-ink border border-line hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary transition-colors duration-state-change ease-state-change">
+            <span class="font-label text-label-md" data-design-text-token="label-md">Cancel</span>
+          </button>
+          <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center gap-gutter-xs px-3 py-1.5 rounded bg-primary text-on-primary hover:bg-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-lg" aria-hidden="true">download</span>
+            <span class="font-label text-label-md" data-design-text-token="label-md">Export File</span>
+          </button>
+        </div>
+      </footer>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      const radios = document.querySelectorAll('input[name="export-format"]');
+      const filenameInput = document.getElementById('export-filename-input');
+
+      radios.forEach(function (radio) {
+        radio.addEventListener('change', function () {
+          document.querySelectorAll('.format-card').forEach(function (card) {
+            card.classList.remove('border-primary', 'bg-primary-soft');
+            card.classList.add('border-line', 'bg-surface');
+            const ext = card.querySelector('.font-mono');
+            if (ext) {
+              ext.classList.remove('text-primary');
+              ext.classList.add('text-ink');
+            }
+          });
+          const activeCard = radio.closest('.format-card');
+          if (activeCard) {
+            activeCard.classList.remove('border-line', 'bg-surface');
+            activeCard.classList.add('border-primary', 'bg-primary-soft');
+            const ext = activeCard.querySelector('.font-mono');
+            if (ext) {
+              ext.classList.remove('text-ink');
+              ext.classList.add('text-primary');
+            }
+          }
+          if (filenameInput) {
+            filenameInput.value = filenameInput.value.replace(/\.(xlsx|csv|tsv)$/i, '.' + radio.value);
+          }
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>

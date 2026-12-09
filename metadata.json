@@ -1,0 +1,8 @@
+{
+  "name": " EVA x VET",
+  "description": "EVA x VET Scanning Delivery",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

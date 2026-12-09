@@ -1,0 +1,300 @@
+{
+  "entities": {
+    "WorkspaceState": {
+      "title": "WorkspaceState",
+      "description": "Shared dashboard state for the public Excel order lookup workspace.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "description": "Shared workspace identifier ('public-shared').",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pulledOrderNos": {
+          "type": "array",
+          "description": "Ordered list of scanned or pulled Order No. keys displayed in the table."
+        },
+        "columns": {
+          "type": "array",
+          "description": "Ordered column visibility and pinned configuration."
+        },
+        "dateFilter": {
+          "type": "string",
+          "description": "Active date filter string or 'all'.",
+          "maxLength": 64
+        },
+        "selectedIds": {
+          "type": "array",
+          "description": "Selected order record IDs."
+        },
+        "sourceOrder": {
+          "type": "array",
+          "description": "Ordered list of sourceId strings defining sequential Excel lookup priority."
+        },
+        "hasInitialized": {
+          "type": "boolean",
+          "description": "Whether initial workspace setup or deletion has been persisted."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last workspace update."
+        }
+      },
+      "required": [
+        "workspaceId",
+        "pulledOrderNos",
+        "columns",
+        "dateFilter",
+        "selectedIds",
+        "sourceOrder",
+        "hasInitialized",
+        "updatedAt"
+      ]
+    },
+    "ExcelSourceMeta": {
+      "title": "ExcelSourceMeta",
+      "description": "Metadata for an imported Excel data file in the shared workspace.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "description": "Shared workspace identifier ('public-shared').",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "filename": {
+          "type": "string",
+          "description": "Original spreadsheet filename.",
+          "minLength": 1,
+          "maxLength": 260
+        },
+        "isDefault": {
+          "type": "boolean",
+          "description": "Whether this source is the built-in default sample."
+        },
+        "rowCount": {
+          "type": "number",
+          "description": "Total number of order rows in this Excel file."
+        },
+        "chunkCount": {
+          "type": "number",
+          "description": "Total number of chunk documents in the chunks subcollection."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last file update."
+        }
+      },
+      "required": [
+        "workspaceId",
+        "filename",
+        "isDefault",
+        "rowCount",
+        "chunkCount",
+        "updatedAt"
+      ]
+    },
+    "ExcelSourceChunk": {
+      "title": "ExcelSourceChunk",
+      "description": "Chunk of up to 250 order rows in the shared workspace.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "description": "Shared workspace identifier ('public-shared').",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chunkIndex": {
+          "type": "number",
+          "description": "Zero-based index of this chunk."
+        },
+        "rows": {
+          "type": "array",
+          "description": "Bounded list of up to 250 OrderRecord objects ({ id, cells })."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last chunk update."
+        }
+      },
+      "required": [
+        "workspaceId",
+        "chunkIndex",
+        "rows",
+        "updatedAt"
+      ]
+    },
+    "UserWorkspaceState": {
+      "title": "UserWorkspaceState",
+      "description": "Per-user private synced workspace state for logged-in Google users.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the workspace owner.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pulledOrderNos": {
+          "type": "array",
+          "description": "Ordered list of scanned or pulled Order No. keys displayed in the table."
+        },
+        "columns": {
+          "type": "array",
+          "description": "Ordered column visibility and pinned configuration."
+        },
+        "dateFilter": {
+          "type": "string",
+          "description": "Active date filter string or 'all'.",
+          "maxLength": 64
+        },
+        "selectedIds": {
+          "type": "array",
+          "description": "Selected order record IDs."
+        },
+        "sourceOrder": {
+          "type": "array",
+          "description": "Ordered list of sourceId strings defining sequential Excel lookup priority."
+        },
+        "hasInitialized": {
+          "type": "boolean",
+          "description": "Whether initial workspace setup or deletion has been persisted."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last workspace update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "pulledOrderNos",
+        "columns",
+        "dateFilter",
+        "selectedIds",
+        "sourceOrder",
+        "hasInitialized",
+        "updatedAt"
+      ]
+    },
+    "UserExcelSourceMeta": {
+      "title": "UserExcelSourceMeta",
+      "description": "Metadata for an imported Excel data file owned by a logged-in user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the source owner.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "filename": {
+          "type": "string",
+          "description": "Original spreadsheet filename.",
+          "minLength": 1,
+          "maxLength": 260
+        },
+        "isDefault": {
+          "type": "boolean",
+          "description": "Whether this source is the built-in default sample."
+        },
+        "rowCount": {
+          "type": "number",
+          "description": "Total number of order rows in this Excel file."
+        },
+        "chunkCount": {
+          "type": "number",
+          "description": "Total number of chunk documents in the chunks subcollection."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last file update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "filename",
+        "isDefault",
+        "rowCount",
+        "chunkCount",
+        "updatedAt"
+      ]
+    },
+    "UserExcelSourceChunk": {
+      "title": "UserExcelSourceChunk",
+      "description": "Chunk of up to 250 order rows owned by a logged-in user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the chunk owner.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chunkIndex": {
+          "type": "number",
+          "description": "Zero-based index of this chunk."
+        },
+        "rows": {
+          "type": "array",
+          "description": "Bounded list of up to 250 OrderRecord objects ({ id, cells })."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last chunk update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "chunkIndex",
+        "rows",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/workspaces/{workspaceId}/state/{docId}": {
+      "schema": {
+        "$ref": "#/entities/WorkspaceState"
+      },
+      "description": "Shared workspace state document ('state') synced publicly across browsers."
+    },
+    "/workspaces/{workspaceId}/sources/{sourceId}": {
+      "schema": {
+        "$ref": "#/entities/ExcelSourceMeta"
+      },
+      "description": "Metadata documents for each Excel data source in the shared workspace."
+    },
+    "/workspaces/{workspaceId}/sources/{sourceId}/chunks/{chunkId}": {
+      "schema": {
+        "$ref": "#/entities/ExcelSourceChunk"
+      },
+      "description": "Chunked order records subcollection under each shared Excel source."
+    },
+    "/users/{userId}/workspace/{docId}": {
+      "schema": {
+        "$ref": "#/entities/UserWorkspaceState"
+      },
+      "description": "Per-user private synced workspace state document ('state')."
+    },
+    "/users/{userId}/sources/{sourceId}": {
+      "schema": {
+        "$ref": "#/entities/UserExcelSourceMeta"
+      },
+      "description": "Metadata documents for each Excel data source owned by a user."
+    },
+    "/users/{userId}/sources/{sourceId}/chunks/{chunkId}": {
+      "schema": {
+        "$ref": "#/entities/UserExcelSourceChunk"
+      },
+      "description": "Chunked order records subcollection under each user's Excel source."
+    }
+  }
+}
