@@ -35,9 +35,15 @@ export function sanitizeCloudId(raw: string, fallbackPrefix = 'id'): string {
   return cleaned || `${fallbackPrefix}-${Date.now()}`;
 }
 
+export const CLIENT_ID: string =
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `client-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
 async function buildAuthHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    'X-Client-Id': CLIENT_ID,
   };
   const currentUser = auth.currentUser;
   if (currentUser) {
@@ -91,18 +97,48 @@ export async function saveWorkspaceStateToSql(
   });
 }
 
+export interface PullOrdersSyncResult {
+  meta: CloudWorkspaceMeta;
+  pulledOrderNos: string[];
+  scanTimes: Record<string, string>;
+  addedTokens: string[];
+  duplicateTokens: string[];
+}
+
 export async function appendPulledOrdersToSql(
   newOrderNos: string[],
   fallbackState: CloudWorkspaceState,
   newScanTimes?: Record<string, string>
-): Promise<{ meta: CloudWorkspaceMeta; pulledOrderNos: string[] }> {
-  return apiRequest<{ meta: CloudWorkspaceMeta; pulledOrderNos: string[] }>(
-    '/api/workspace/pull',
-    {
-      method: 'POST',
-      body: JSON.stringify({ newOrderNos, fallbackState, newScanTimes }),
-    }
-  );
+): Promise<PullOrdersSyncResult> {
+  return apiRequest<PullOrdersSyncResult>('/api/workspace/pull', {
+    method: 'POST',
+    body: JSON.stringify({ newOrderNos, fallbackState, newScanTimes }),
+  });
+}
+
+export async function removePulledOrdersInSql(
+  orderNos: string[]
+): Promise<{
+  meta: CloudWorkspaceMeta;
+  pulledOrderNos: string[];
+  scanTimes: Record<string, string>;
+  removedTokens: string[];
+}> {
+  return apiRequest('/api/workspace/unpull', {
+    method: 'POST',
+    body: JSON.stringify({ orderNos }),
+  });
+}
+
+export async function clearPulledOrdersInSql(): Promise<{
+  meta: CloudWorkspaceMeta;
+  pulledOrderNos: string[];
+  scanTimes: Record<string, string>;
+}> {
+  return apiRequest('/api/workspace/clear-table', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
 }
 
 export async function saveExcelSourceToSql(

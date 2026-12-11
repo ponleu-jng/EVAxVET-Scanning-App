@@ -49,17 +49,121 @@ export function escapeA1SheetName(sheetName: string): string {
   return `'${sheetName.replace(/'/g, "''")}'`;
 }
 
-async function parseSheetsError(res: Response, fallback: string): Promise<string> {
+export class SheetRateLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SheetRateLimitError';
+  }
+}
+
+async function classifyGoogleApiError(
+  res: Response,
+  fallback: string
+): Promise<{ kind: 'auth' | 'rate_limit' | 'retryable' | 'other'; message: string }> {
+  let msg = '';
+  let statusStr = '';
+  let reason = '';
   try {
     const data = await res.json();
-    const msg = data?.error?.message;
-    if (typeof msg === 'string' && msg.trim()) {
-      return msg.trim();
+    if (typeof data?.error?.message === 'string') {
+      msg = data.error.message.trim();
+    }
+    if (typeof data?.error?.status === 'string') {
+      statusStr = data.error.status.trim();
+    }
+    const firstErr = Array.isArray(data?.error?.errors) ? data.error.errors[0] : null;
+    if (typeof firstErr?.reason === 'string') {
+      reason = firstErr.reason.trim();
     }
   } catch {
     // Ignore parse failure
   }
-  return `${fallback} (HTTP ${res.status})`;
+
+  const finalMsg = msg || `${fallback} (HTTP ${res.status})`;
+  const lowerCombined = `${statusStr} ${reason} ${msg}`.toLowerCase();
+
+  if (
+    res.status === 429 ||
+    (res.status === 403 &&
+      (lowerCombined.includes('ratelimit') ||
+        lowerCombined.includes('quota') ||
+        lowerCombined.includes('resource_exhausted') ||
+        lowerCombined.includes('too many requests')))
+  ) {
+    return { kind: 'rate_limit', message: finalMsg };
+  }
+
+  if (res.status === 401 || res.status === 403) {
+    return { kind: 'auth', message: finalMsg };
+  }
+
+  if (res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504) {
+    return { kind: 'retryable', message: finalMsg };
+  }
+
+  return { kind: 'other', message: finalMsg };
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchSheetsWithRetry(
+  url: string,
+  init: RequestInit | undefined,
+  authErrorFallback: string,
+  otherErrorFallback: string,
+  maxRetries: number = 3
+): Promise<Response> {
+  let attempt = 0;
+  while (true) {
+    let res: Response;
+    try {
+      res = await fetch(url, init);
+    } catch (networkErr) {
+      if (attempt >= maxRetries) {
+        throw networkErr instanceof Error
+          ? networkErr
+          : new Error(otherErrorFallback);
+      }
+      const delay = 1000 * Math.pow(2, attempt) + Math.floor(Math.random() * 350);
+      attempt++;
+      await sleepMs(delay);
+      continue;
+    }
+
+    if (res.ok) {
+      return res;
+    }
+
+    const classified = await classifyGoogleApiError(res, otherErrorFallback);
+
+    if (classified.kind === 'auth') {
+      throw new DriveAuthError(
+        classified.message || authErrorFallback
+      );
+    }
+
+    if (
+      (classified.kind === 'rate_limit' || classified.kind === 'retryable') &&
+      attempt < maxRetries
+    ) {
+      const retryAfterSec = Number(res.headers.get('Retry-After') || '0');
+      const backoffMs =
+        retryAfterSec > 0 && Number.isFinite(retryAfterSec)
+          ? Math.min(12000, retryAfterSec * 1000)
+          : 1200 * Math.pow(2, attempt) + Math.floor(Math.random() * 400);
+      attempt++;
+      await sleepMs(backoffMs);
+      continue;
+    }
+
+    if (classified.kind === 'rate_limit') {
+      throw new SheetRateLimitError(classified.message);
+    }
+
+    throw new Error(classified.message);
+  }
 }
 
 export async function listGoogleSheetsOnly(
@@ -82,23 +186,16 @@ export async function listGoogleSheetsOnly(
     includeItemsFromAllDrives: 'true',
   });
 
-  const res = await fetch(
+  const res = await fetchSheetsWithRetry(
     `https://www.googleapis.com/drive/v3/files?${params.toString()}`,
     {
       headers: {
         Authorization: `Bearer ${accessToken}`,
       },
-    }
+    },
+    'Google permission expired. Please sign in again.',
+    'Failed to list Google Sheets.'
   );
-
-  if (res.status === 401 || res.status === 403) {
-    throw new DriveAuthError(
-      await parseSheetsError(res, 'Google permission expired. Please sign in again.')
-    );
-  }
-  if (!res.ok) {
-    throw new Error(await parseSheetsError(res, 'Failed to list Google Sheets.'));
-  }
 
   const data = (await res.json()) as { files?: DriveFileItem[] };
   return Array.isArray(data.files) ? data.files : [];
@@ -109,25 +206,16 @@ export async function fetchSpreadsheetMetadata(
   spreadsheetId: string
 ): Promise<SpreadsheetMetadata> {
   const encodedId = encodeURIComponent(spreadsheetId);
-  const res = await fetch(
+  const res = await fetchSheetsWithRetry(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodedId}?fields=spreadsheetId,properties.title,spreadsheetUrl,sheets(properties(sheetId,title))`,
     {
       headers: {
         Authorization: `Bearer ${accessToken}`,
       },
-    }
+    },
+    'Google Sheets permission required. Please sign in again.',
+    'Failed to read Google Sheet tabs and metadata.'
   );
-
-  if (res.status === 401 || res.status === 403) {
-    throw new DriveAuthError(
-      await parseSheetsError(res, 'Google Sheets permission required. Please sign in again.')
-    );
-  }
-  if (!res.ok) {
-    throw new Error(
-      await parseSheetsError(res, 'Failed to read Google Sheet tabs and metadata.')
-    );
-  }
 
   const data = (await res.json()) as {
     spreadsheetId: string;
@@ -159,26 +247,22 @@ export async function createGoogleSheetForOrders(
   const cleanTitle = params.title.trim() || 'EVAxVET Daily Scans (Master)';
   const cleanTab = (params.tabName || 'Orders').trim() || 'Orders';
 
-  const createRes = await fetch('https://sheets.googleapis.com/v4/spreadsheets', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
+  const createRes = await fetchSheetsWithRetry(
+    'https://sheets.googleapis.com/v4/spreadsheets',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        properties: { title: cleanTitle },
+        sheets: [{ properties: { title: cleanTab } }],
+      }),
     },
-    body: JSON.stringify({
-      properties: { title: cleanTitle },
-      sheets: [{ properties: { title: cleanTab } }],
-    }),
-  });
-
-  if (createRes.status === 401 || createRes.status === 403) {
-    throw new DriveAuthError(
-      await parseSheetsError(createRes, 'Google Sheets permission required. Please sign in again.')
-    );
-  }
-  if (!createRes.ok) {
-    throw new Error(await parseSheetsError(createRes, 'Failed to create Google Sheet.'));
-  }
+    'Google Sheets permission required. Please sign in again.',
+    'Failed to create Google Sheet.'
+  );
 
   const created = (await createRes.json()) as {
     spreadsheetId: string;
@@ -192,7 +276,7 @@ export async function createGoogleSheetForOrders(
   const headers = params.columns.map((c) => c.label);
 
   if (headers.length > 0) {
-    const headerRes = await fetch(
+    await fetchSheetsWithRetry(
       `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
         created.spreadsheetId
       )}/values/${headerRange}?valueInputOption=USER_ENTERED`,
@@ -203,14 +287,10 @@ export async function createGoogleSheetForOrders(
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ values: [headers] }),
-      }
+      },
+      'Google Sheets permission required. Please sign in again.',
+      'Created Google Sheet, but failed to write headers.'
     );
-
-    if (!headerRes.ok) {
-      throw new Error(
-        await parseSheetsError(headerRes, 'Created Google Sheet, but failed to write headers.')
-      );
-    }
   }
 
   return {
@@ -239,25 +319,16 @@ export async function appendOrdersToGoogleSheet(
   const safeTab = escapeA1SheetName(params.sheetName);
   const inspectRange = encodeURIComponent(safeTab);
 
-  const readRes = await fetch(
+  const readRes = await fetchSheetsWithRetry(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodedId}/values/${inspectRange}`,
     {
       headers: {
         Authorization: `Bearer ${accessToken}`,
       },
-    }
+    },
+    'Google Sheets permission expired. Please sign in again.',
+    'Failed to read target Google Sheet before saving.'
   );
-
-  if (readRes.status === 401 || readRes.status === 403) {
-    throw new DriveAuthError(
-      await parseSheetsError(readRes, 'Google Sheets permission expired. Please sign in again.')
-    );
-  }
-  if (!readRes.ok) {
-    throw new Error(
-      await parseSheetsError(readRes, 'Failed to read target Google Sheet before saving.')
-    );
-  }
 
   const existingData = (await readRes.json()) as { values?: string[][] };
   const existingRows = Array.isArray(existingData.values) ? existingData.values : [];
@@ -337,7 +408,7 @@ export async function appendOrdersToGoogleSheet(
   });
 
   const appendRange = encodeURIComponent(`${safeTab}!A1`);
-  const appendRes = await fetch(
+  await fetchSheetsWithRetry(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodedId}/values/${appendRange}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
     {
       method: 'POST',
@@ -349,19 +420,10 @@ export async function appendOrdersToGoogleSheet(
         majorDimension: 'ROWS',
         values: matrix,
       }),
-    }
+    },
+    'Google Sheets permission expired. Please sign in again.',
+    'Failed to append scanned orders to Google Sheet.'
   );
-
-  if (appendRes.status === 401 || appendRes.status === 403) {
-    throw new DriveAuthError(
-      await parseSheetsError(appendRes, 'Google Sheets permission expired. Please sign in again.')
-    );
-  }
-  if (!appendRes.ok) {
-    throw new Error(
-      await parseSheetsError(appendRes, 'Failed to append scanned orders to Google Sheet.')
-    );
-  }
 
   return {
     appendedCount: recordsToWrite.length,
@@ -384,25 +446,16 @@ export async function fetchOrdersFromGoogleSheet(
   const safeTab = escapeA1SheetName(params.sheetName);
   const readRange = encodeURIComponent(safeTab);
 
-  const res = await fetch(
+  const res = await fetchSheetsWithRetry(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodedId}/values/${readRange}`,
     {
       headers: {
         Authorization: `Bearer ${accessToken}`,
       },
-    }
+    },
+    'Google Sheets permission expired. Please sign in again.',
+    'Failed to read saved orders from Google Sheet.'
   );
-
-  if (res.status === 401 || res.status === 403) {
-    throw new DriveAuthError(
-      await parseSheetsError(res, 'Google Sheets permission expired. Please sign in again.')
-    );
-  }
-  if (!res.ok) {
-    throw new Error(
-      await parseSheetsError(res, 'Failed to read saved orders from Google Sheet.')
-    );
-  }
 
   const data = (await res.json()) as { values?: string[][] };
   const rawRows = Array.isArray(data.values) ? data.values : [];
@@ -465,4 +518,227 @@ export async function fetchOrdersFromGoogleSheet(
     totalRows: records.length,
     headers,
   };
+}
+
+async function fetchSpreadsheetTabId(
+  accessToken: string,
+  spreadsheetId: string,
+  sheetName: string
+): Promise<number> {
+  const encodedId = encodeURIComponent(spreadsheetId);
+  const res = await fetchSheetsWithRetry(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodedId}?fields=sheets(properties(sheetId,title))`,
+    {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    },
+    'Google Sheets permission required. Please sign in again.',
+    'Failed to read Google Sheet tab information.'
+  );
+
+  const data = (await res.json()) as {
+    sheets?: { properties?: { sheetId?: number; title?: string } }[];
+  };
+
+  const targetSheet = (data.sheets ?? []).find(
+    (s) => (s.properties?.title ?? '').trim() === sheetName.trim()
+  );
+  const sheetId = targetSheet?.properties?.sheetId;
+  if (typeof sheetId !== 'number') {
+    throw new Error(`Sheet tab "${sheetName}" was not found in the Google Sheet.`);
+  }
+  return sheetId;
+}
+
+export async function deleteOrdersFromGoogleSheet(
+  accessToken: string,
+  params: {
+    spreadsheetId: string;
+    sheetName: string;
+    targetRecords: OrderRecord[];
+  }
+): Promise<{ deletedCount: number }> {
+  if (params.targetRecords.length === 0) {
+    return { deletedCount: 0 };
+  }
+
+  const encodedId = encodeURIComponent(params.spreadsheetId);
+  const safeTab = escapeA1SheetName(params.sheetName);
+  const readRange = encodeURIComponent(safeTab);
+
+  const [tabSheetId, readRes] = await Promise.all([
+    fetchSpreadsheetTabId(accessToken, params.spreadsheetId, params.sheetName),
+    fetchSheetsWithRetry(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodedId}/values/${readRange}`,
+      {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      },
+      'Google Sheets permission expired. Please sign in again.',
+      'Failed to read Google Sheet before deleting.'
+    ),
+  ]);
+
+  const data = (await readRes.json()) as { values?: string[][] };
+  const rawRows = Array.isArray(data.values) ? data.values : [];
+  if (rawRows.length === 0) {
+    return { deletedCount: 0 };
+  }
+
+  const firstRow = rawRows[0] ?? [];
+  const headerMap = firstRow.map((h) => resolveExcelColIndex(String(h ?? '')));
+  const recognizedHeaderCount = headerMap.filter((id) => id !== -1).length;
+  const hasHeader = headerMap.includes(COL_ORDER_NO) || recognizedHeaderCount >= 2;
+  const startRow = hasHeader ? 1 : 0;
+
+  const extractRowCells = (row: string[]): string[] => {
+    const cells = new Array<string>(EXCEL_HEADERS.length).fill('');
+    if (hasHeader) {
+      for (let cIdx = 0; cIdx < headerMap.length; cIdx++) {
+        const colId = headerMap[cIdx];
+        if (colId >= 0 && colId < EXCEL_HEADERS.length && cIdx < row.length) {
+          cells[colId] = String(row[cIdx] ?? '').trim();
+        }
+      }
+    } else {
+      const limit = Math.min(row.length, EXCEL_HEADERS.length);
+      for (let cIdx = 0; cIdx < limit; cIdx++) {
+        cells[cIdx] = String(row[cIdx] ?? '').trim();
+      }
+    }
+    return cells;
+  };
+
+  const parsedSheetRows = new Map<number, string[]>();
+  for (let rIdx = startRow; rIdx < rawRows.length; rIdx++) {
+    const row = rawRows[rIdx];
+    if (!Array.isArray(row)) continue;
+    const hasAnyValue = row.some((cell) => String(cell ?? '').trim() !== '');
+    if (!hasAnyValue) continue;
+    parsedSheetRows.set(rIdx, extractRowCells(row));
+  }
+
+  const matchedRowIndices = new Set<number>();
+
+  for (const target of params.targetRecords) {
+    const targetOrderNo = (target.cells[COL_ORDER_NO] || '').trim().toLowerCase();
+    const targetScanTime = (target.cells[COL_SCAN_TIME] || '').trim();
+    const targetFbName = (target.cells[COL_FB_NAME] || '').trim().toLowerCase();
+    const targetDate = (target.cells[COL_DATE] || '').trim();
+
+    let foundIdx: number | null = null;
+
+    // 1. Check exact row index hint if present (gsheet-<rIdx>-...)
+    const idMatch = /^gsheet-(\d+)-/.exec(target.id);
+    if (idMatch) {
+      const hintIdx = Number(idMatch[1]);
+      const hintCells = parsedSheetRows.get(hintIdx);
+      if (hintCells && !matchedRowIndices.has(hintIdx)) {
+        const hintOrderNo = (hintCells[COL_ORDER_NO] || '').trim().toLowerCase();
+        const hintFbName = (hintCells[COL_FB_NAME] || '').trim().toLowerCase();
+        const hintScanTime = (hintCells[COL_SCAN_TIME] || '').trim();
+        if (
+          (targetOrderNo && hintOrderNo === targetOrderNo) ||
+          (!targetOrderNo &&
+            hintFbName === targetFbName &&
+            hintScanTime === targetScanTime)
+        ) {
+          foundIdx = hintIdx;
+        }
+      }
+    }
+
+    // 2. Fallback scan from bottom up (preferring Order No. + Scan Time match, then Order No.)
+    if (foundIdx === null && targetOrderNo) {
+      let orderNoOnlyCandidate: number | null = null;
+      for (let rIdx = rawRows.length - 1; rIdx >= startRow; rIdx--) {
+        if (matchedRowIndices.has(rIdx)) continue;
+        const rowCells = parsedSheetRows.get(rIdx);
+        if (!rowCells) continue;
+        const rowOrderNo = (rowCells[COL_ORDER_NO] || '').trim().toLowerCase();
+        if (rowOrderNo !== targetOrderNo) continue;
+
+        const rowScanTime = (rowCells[COL_SCAN_TIME] || '').trim();
+        if (targetScanTime && rowScanTime === targetScanTime) {
+          foundIdx = rIdx;
+          break;
+        }
+        if (orderNoOnlyCandidate === null) {
+          orderNoOnlyCandidate = rIdx;
+        }
+      }
+      if (foundIdx === null) {
+        foundIdx = orderNoOnlyCandidate;
+      }
+    }
+
+    // 3. Fallback for rows without Order No.
+    if (foundIdx === null && !targetOrderNo) {
+      for (let rIdx = rawRows.length - 1; rIdx >= startRow; rIdx--) {
+        if (matchedRowIndices.has(rIdx)) continue;
+        const rowCells = parsedSheetRows.get(rIdx);
+        if (!rowCells) continue;
+        const rowScanTime = (rowCells[COL_SCAN_TIME] || '').trim();
+        const rowFbName = (rowCells[COL_FB_NAME] || '').trim().toLowerCase();
+        const rowDate = (rowCells[COL_DATE] || '').trim();
+        if (
+          rowScanTime === targetScanTime &&
+          rowFbName === targetFbName &&
+          rowDate === targetDate
+        ) {
+          foundIdx = rIdx;
+          break;
+        }
+      }
+    }
+
+    if (foundIdx !== null) {
+      matchedRowIndices.add(foundIdx);
+    }
+  }
+
+  if (matchedRowIndices.size === 0) {
+    return { deletedCount: 0 };
+  }
+
+  // Sort descending and coalesce contiguous indices so earlier deletions never shift later ranges
+  const sortedDesc = Array.from(matchedRowIndices).sort((a, b) => b - a);
+  const ranges: { startIndex: number; endIndex: number }[] = [];
+  for (const idx of sortedDesc) {
+    const prev = ranges[ranges.length - 1];
+    if (prev && prev.startIndex === idx + 1) {
+      prev.startIndex = idx;
+    } else {
+      ranges.push({ startIndex: idx, endIndex: idx + 1 });
+    }
+  }
+
+  await fetchSheetsWithRetry(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodedId}:batchUpdate`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        requests: ranges.map((range) => ({
+          deleteDimension: {
+            range: {
+              sheetId: tabSheetId,
+              dimension: 'ROWS',
+              startIndex: range.startIndex,
+              endIndex: range.endIndex,
+            },
+          },
+        })),
+      }),
+    },
+    'Google Sheets permission expired. Please sign in again.',
+    'Failed to delete selected row(s) from Google Sheet.'
+  );
+
+  return { deletedCount: matchedRowIndices.size };
 }

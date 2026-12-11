@@ -47,6 +47,8 @@ interface OrderDataTableProps {
   isImporting?: boolean;
   viewMode?: 'table' | 'sheet';
   sheetMatchCount?: number;
+  sheetTotalCount?: number;
+  hasLoadedSheetOrders?: boolean;
   onSwitchToSheetView?: () => void;
   isSheetConfigured?: boolean;
   sheetNeedsAuth?: boolean;
@@ -80,6 +82,8 @@ export const OrderDataTable: React.FC<OrderDataTableProps> = ({
   isImporting = false,
   viewMode = 'table',
   sheetMatchCount = 0,
+  sheetTotalCount = 0,
+  hasLoadedSheetOrders = false,
   onSwitchToSheetView,
   isSheetConfigured = false,
   sheetNeedsAuth = false,
@@ -165,7 +169,13 @@ export const OrderDataTable: React.FC<OrderDataTableProps> = ({
           className="relative flex-1 min-h-0 overflow-x-auto overflow-y-auto max-h-[65vh] md:max-h-none"
         >
           <table className="w-full border-collapse text-left">
-            <thead className="sticky top-0 z-10 bg-secondary text-on-secondary border-b-2 border-b-accent">
+            <thead
+              className={`sticky top-0 z-10 border-b-2 ${
+                viewMode === 'sheet'
+                  ? 'bg-accent text-on-accent border-b-primary'
+                  : 'bg-secondary text-on-secondary border-b-accent'
+              }`}
+            >
               <tr className="whitespace-nowrap">
                 {visibleColumns.map((col, idx) => {
                   const isLast = idx === visibleColumns.length - 1;
@@ -182,17 +192,29 @@ export const OrderDataTable: React.FC<OrderDataTableProps> = ({
                             : 'descending'
                           : 'none'
                       }
-                      className={`sticky top-0 z-10 bg-secondary px-3 py-2.5 whitespace-nowrap cursor-pointer select-none shadow-[inset_0_-2px_0_var(--color-accent)] hover:bg-primary transition-colors duration-state-change ease-state-change ${
-                        !isLast ? 'border-r border-on-secondary/15' : ''
+                      className={`sticky top-0 z-10 px-3 py-2.5 whitespace-nowrap cursor-pointer select-none transition-colors duration-state-change ease-state-change ${
+                        viewMode === 'sheet'
+                          ? `bg-accent shadow-[inset_0_-2px_0_var(--color-primary)] hover:bg-accent-hover ${
+                              !isLast ? 'border-r border-on-accent/20' : ''
+                            }`
+                          : `bg-secondary shadow-[inset_0_-2px_0_var(--color-accent)] hover:bg-primary ${
+                              !isLast ? 'border-r border-on-secondary/15' : ''
+                            }`
                       }`}
                     >
                       <div className="inline-flex items-center gap-1">
-                        <span className="font-label text-label-md text-on-secondary">
+                        <span
+                          className={`font-label text-label-md ${
+                            viewMode === 'sheet' ? 'text-on-accent font-semibold' : 'text-on-secondary'
+                          }`}
+                        >
                           {col.label}
                         </span>
                         {isSorted && (
                           <span
-                            className="material-symbols-outlined text-sm text-accent"
+                            className={`material-symbols-outlined text-sm ${
+                              viewMode === 'sheet' ? 'text-primary' : 'text-accent'
+                            }`}
                             aria-hidden="true"
                           >
                             {sortState.direction === 'asc' ? 'arrow_upward' : 'arrow_downward'}
@@ -288,6 +310,18 @@ export const OrderDataTable: React.FC<OrderDataTableProps> = ({
                               </button>
                             )}
                           </>
+                        ) : !hasLoadedSheetOrders ? (
+                          <span className="font-body text-body-md text-ink-2">
+                            Enter an Order No., name, phone, or address above and click Search (or
+                            Refresh) to load matching orders from &quot;
+                            {sheetTitle || 'Google Sheet'}&quot;.
+                          </span>
+                        ) : sheetTotalCount > 0 ? (
+                          <span className="font-body text-body-md text-ink-2">
+                            Enter an Order No., name, phone, or address above and click Search to
+                            view matching orders from &quot;{sheetTitle || 'Google Sheet'}&quot; (
+                            {sheetTotalCount.toLocaleString('en-US')} saved).
+                          </span>
                         ) : (
                           <span className="font-body text-body-md text-ink-2">
                             Google Sheet &quot;{sheetTitle || 'Orders'}&quot; has no saved orders
@@ -474,38 +508,24 @@ export const OrderDataTable: React.FC<OrderDataTableProps> = ({
                                 !isLast ? 'border-r border-line' : ''
                               }`}
                             >
-                              <div className="flex w-full items-center justify-between gap-2">
-                                {orderLink ? (
-                                  <a
-                                    href={orderLink}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    onClick={(e) => e.stopPropagation()}
-                                    title={`Open order #${cleanOrderNo}`}
-                                    className={`${fontCls} ${
-                                      record.isMissing
-                                        ? 'text-danger font-medium'
-                                        : 'text-primary font-medium'
-                                    } hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary rounded-sm`}
-                                  >
-                                    {disp}
-                                  </a>
-                                ) : (
-                                  <span className={`${fontCls} ${inkCls}`}>{disp}</span>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onInspectOrder(record);
-                                  }}
-                                  title={`Edit order ${cleanOrderNo}`.trim()}
-                                  aria-label={`Edit order ${cleanOrderNo}`.trim()}
-                                  className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-primary-soft/70 text-secondary border border-primary/25 hover:bg-accent hover:text-on-accent hover:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary transition-colors duration-state-change shrink-0 text-[10px] leading-none font-label font-medium"
+                              {orderLink ? (
+                                <a
+                                  href={orderLink}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={(e) => e.stopPropagation()}
+                                  title={`Open order #${cleanOrderNo}`}
+                                  className={`${fontCls} ${
+                                    record.isMissing
+                                      ? 'text-danger font-medium'
+                                      : 'text-primary font-medium'
+                                  } hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary rounded-sm`}
                                 >
-                                  Edit
-                                </button>
-                              </div>
+                                  {disp}
+                                </a>
+                              ) : (
+                                <span className={`${fontCls} ${inkCls}`}>{disp}</span>
+                              )}
                             </td>
                           );
                         }

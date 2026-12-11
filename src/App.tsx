@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { ColumnCustomizationModal } from '@/src/components/ColumnCustomizationModal';
+import { DeleteSheetPinModal } from '@/src/components/DeleteSheetPinModal';
 import { ExportDataModal } from '@/src/components/ExportDataModal';
 import { GoogleDriveModal } from '@/src/components/GoogleDriveModal';
 import { GoogleSheetSyncModal } from '@/src/components/GoogleSheetSyncModal';
@@ -56,10 +57,14 @@ import { computeOrderStats, parseSpreadsheetFile } from '@/src/utils/excelUtils'
 import { DriveAuthError, type DriveFileItem } from '@/src/utils/googleDriveUtils';
 import {
   appendOrdersToGoogleSheet,
+  deleteOrdersFromGoogleSheet,
   fetchOrdersFromGoogleSheet,
+  SheetRateLimitError,
 } from '@/src/utils/googleSheetsUtils';
 import {
   appendPulledOrdersToSql,
+  clearPulledOrdersInSql,
+  CLIENT_ID,
   CloudWorkspaceMeta,
   CloudWorkspaceSnapshot,
   CloudWorkspaceState,
@@ -68,6 +73,7 @@ import {
   fetchWorkspaceMetaFromSql,
   fetchWorkspaceSnapshotFromSql,
   prependOrderRowInSql,
+  removePulledOrdersInSql,
   reorderExcelSourcesInSql,
   resetWorkspaceInSql,
   sanitizeCloudId,
@@ -215,28 +221,44 @@ interface LookupMatch {
   record: OrderRecord;
 }
 
-function lookupOrderInSources(
-  orderNoLower: string,
-  sources: ExcelSourceFile[],
-  dateFilter: string = 'all'
-): LookupMatch | null {
+type OrderLookupIndex = Map<string, LookupMatch[]>;
+
+function buildOrderLookupIndex(sources: ExcelSourceFile[]): OrderLookupIndex {
+  const index: OrderLookupIndex = new Map();
   for (let i = 0; i < sources.length; i++) {
     const src = sources[i];
-    const match = src.records.find((r) => {
-      if ((r.cells[COL_ORDER_NO] || '').trim().toLowerCase() !== orderNoLower) {
-        return false;
-      }
-      if (dateFilter !== 'all') {
-        return (r.cells[COL_DATE] || '').trim() === dateFilter;
-      }
-      return true;
-    });
-    if (match) {
-      return {
+    for (const record of src.records) {
+      const key = (record.cells[COL_ORDER_NO] || '').trim().toLowerCase();
+      if (!key) continue;
+      const entry: LookupMatch = {
         sourceIndex: i,
         filename: src.filename,
-        record: match,
+        record,
       };
+      const existing = index.get(key);
+      if (existing) {
+        existing.push(entry);
+      } else {
+        index.set(key, [entry]);
+      }
+    }
+  }
+  return index;
+}
+
+function lookupOrderInIndex(
+  orderNoLower: string,
+  index: OrderLookupIndex,
+  dateFilter: string = 'all'
+): LookupMatch | null {
+  const matches = index.get(orderNoLower);
+  if (!matches || matches.length === 0) return null;
+  if (dateFilter === 'all') {
+    return matches[0];
+  }
+  for (const m of matches) {
+    if ((m.record.cells[COL_DATE] || '').trim() === dateFilter) {
+      return m;
     }
   }
   return null;
@@ -291,6 +313,7 @@ export default function App() {
   const [columns, setColumns] = useState<ColumnConfig[]>(defaultColumns);
 
   const [orderNoInput, setOrderNoInput] = useState('');
+  const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [pulledOrderNos, setPulledOrderNos] = useState<string[]>([]);
   const [scanTimes, setScanTimes] = useState<Record<string, string>>({});
@@ -317,13 +340,27 @@ export default function App() {
   const [isDriveModalOpen, setIsDriveModalOpen] = useState(false);
   const [isSheetSyncModalOpen, setIsSheetSyncModalOpen] = useState(false);
   const [isDeleteDataModalOpen, setIsDeleteDataModalOpen] = useState(false);
+  const [pendingSheetDelete, setPendingSheetDelete] = useState<{
+    records: OrderRecord[];
+    localFallbackIds?: string[];
+  } | null>(null);
+  const [isDeletingFromSheet, setIsDeletingFromSheet] = useState(false);
+  const [sheetDeleteError, setSheetDeleteError] = useState<string | null>(null);
   const [sheetSyncConfig, setSheetSyncConfig] = useState<SheetSyncConfig | null>(null);
   const [sheetSyncedCount, setSheetSyncedCount] = useState(0);
   const [viewMode, setViewMode] = useState<'table' | 'sheet'>('table');
   const [sheetOrders, setSheetOrders] = useState<OrderRecord[]>([]);
+  const [hasLoadedSheetOrders, setHasLoadedSheetOrders] = useState(false);
   const [isLoadingSheetOrders, setIsLoadingSheetOrders] = useState(false);
   const [sheetNeedsAuth, setSheetNeedsAuth] = useState(false);
   const [recentScans, setRecentScans] = useState<ScanLogEntry[]>([]);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('evaxvet-sound-enabled') !== 'false';
+    } catch {
+      return true;
+    }
+  });
   const [orderModalState, setOrderModalState] = useState<{
     isOpen: boolean;
     mode: 'create' | 'edit';
@@ -356,11 +393,22 @@ export default function App() {
   sheetSyncConfigRef.current = sheetSyncConfig;
   const sheetOrdersRef = useRef<OrderRecord[]>(sheetOrders);
   sheetOrdersRef.current = sheetOrders;
+  const hasLoadedSheetOrdersRef = useRef<boolean>(hasLoadedSheetOrders);
+  hasLoadedSheetOrdersRef.current = hasLoadedSheetOrders;
   const sheetLastFetchedAtRef = useRef<number>(0);
   const sheetFetchInFlightRef = useRef<Promise<OrderRecord[] | null> | null>(null);
   const sheetSyncQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingSheetBatchRef = useRef<OrderRecord[]>([]);
+  const pendingSheetBatchTimerRef = useRef<number | null>(null);
+  const pendingSheetRetryTimerRef = useRef<number | null>(null);
+  const unsyncedSheetRecordsRef = useRef<OrderRecord[]>([]);
+  const handleEnsureDriveTokenRef = useRef<
+    ((forceAccountSelect?: boolean) => Promise<string | null>) | null
+  >(null);
   const recentScansRef = useRef<ScanLogEntry[]>(recentScans);
   recentScansRef.current = recentScans;
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
+  soundEnabledRef.current = soundEnabled;
 
   const preAuthDataRef = useRef<{
     excelSources: ExcelSourceFile[];
@@ -385,14 +433,25 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState<{
     text: string;
     tone: 'neutral' | 'error';
+    action?: { label: string; onClick: () => void };
   } | null>(null);
 
-  const showToast = useCallback((text: string, tone: 'neutral' | 'error' = 'neutral') => {
-    setToastMessage({ text, tone });
-    window.setTimeout(() => {
-      setToastMessage((prev) => (prev?.text === text ? null : prev));
-    }, 4500);
-  }, []);
+  const showToast = useCallback(
+    (
+      text: string,
+      tone: 'neutral' | 'error' = 'neutral',
+      action?: { label: string; onClick: () => void }
+    ) => {
+      setToastMessage({ text, tone, action });
+      window.setTimeout(
+        () => {
+          setToastMessage((prev) => (prev?.text === text ? null : prev));
+        },
+        action ? 10000 : 4500
+      );
+    },
+    []
+  );
 
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, (user) => {
@@ -414,6 +473,10 @@ export default function App() {
       if (Array.isArray(saved.recentScans) && saved.recentScans.length > 0) {
         const initialScans = saved.recentScans.slice(0, 10);
         setRecentScans((prev) => (prev.length > 0 ? prev : initialScans));
+      }
+      if (typeof saved.soundEnabled === 'boolean') {
+        soundEnabledRef.current = saved.soundEnabled;
+        setSoundEnabled(saved.soundEnabled);
       }
     });
     return () => {
@@ -459,8 +522,6 @@ export default function App() {
           : (incomingSheetConfig ?? null);
 
       lastSyncedSigRef.current = JSON.stringify({
-        pulledOrderNos: mergedPulled,
-        scanTimes: mergedScanTimes,
         columns: remoteState.columns,
         dateFilter: remoteState.dateFilter,
         sourceOrder: orderedSources.map((s) => s.id),
@@ -574,8 +635,6 @@ export default function App() {
           };
 
           lastSyncedSigRef.current = JSON.stringify({
-            pulledOrderNos: payload.pulledOrderNos,
-            scanTimes: payload.scanTimes,
             columns: payload.columns,
             dateFilter: payload.dateFilter,
             sourceOrder: payload.sourceOrder,
@@ -632,8 +691,6 @@ export default function App() {
         if (!active || !fallback) return;
 
         lastSyncedSigRef.current = JSON.stringify({
-          pulledOrderNos: fallback.initialPulled,
-          scanTimes: fallback.initialScanTimes,
           columns: fallback.initialCols,
           dateFilter: fallback.initialDateFilter,
           sourceOrder: fallback.initialSources.map((s) => s.id),
@@ -671,6 +728,67 @@ export default function App() {
     if (!authReady || !cloudReady) return;
     let active = true;
     let checking = false;
+    let ws: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+    let reconnectDelay = 1000;
+
+    const mergeIncomingPulledState = (
+      incomingPulled: string[],
+      incomingScanTimes: Record<string, string>,
+      meta?: CloudWorkspaceMeta
+    ) => {
+      const mergedPulled = [...incomingPulled];
+      const mergedScanTimes: Record<string, string> = { ...incomingScanTimes };
+      for (const pendingTok of inFlightLocalPulledTokensRef.current) {
+        if (!mergedPulled.includes(pendingTok)) {
+          mergedPulled.push(pendingTok);
+        }
+        if (scanTimesRef.current[pendingTok]) {
+          mergedScanTimes[pendingTok] = scanTimesRef.current[pendingTok];
+        }
+      }
+      const addedCount = Math.max(0, mergedPulled.length - pulledOrderNosRef.current.length);
+      pulledOrderNosRef.current = mergedPulled;
+      scanTimesRef.current = mergedScanTimes;
+      setPulledOrderNos(mergedPulled);
+      setScanTimes(mergedScanTimes);
+      if (addedCount > 0) {
+        setRenderedCount((prev) => Math.max(prev, BATCH_SIZE, mergedPulled.length));
+      }
+      if (meta && meta.exists) {
+        lastMetaRef.current = meta;
+      }
+    };
+
+    const syncSnapshotFromServer = async (updateSources: boolean) => {
+      if (!active || checking) return;
+      if (
+        pendingWorkspaceWriteCountRef.current > 0 ||
+        pendingSourcesWriteCountRef.current > 0 ||
+        inFlightLocalPulledTokensRef.current.size > 0
+      ) {
+        return;
+      }
+      checking = true;
+      try {
+        const snapshot = await fetchWorkspaceSnapshotFromSql();
+        if (!active) return;
+        if (
+          pendingWorkspaceWriteCountRef.current > 0 ||
+          pendingSourcesWriteCountRef.current > 0 ||
+          inFlightLocalPulledTokensRef.current.size > 0
+        ) {
+          return;
+        }
+        if (snapshot.exists) {
+          applyRemoteSnapshot(snapshot, { updateSources });
+        }
+      } catch {
+        // Ignore transient sync fetch errors
+      } finally {
+        checking = false;
+      }
+    };
 
     const checkRemoteChanges = async () => {
       if (!active || checking) return;
@@ -722,9 +840,107 @@ export default function App() {
       }
     };
 
+    const connectWebSocket = () => {
+      if (!active || typeof WebSocket === 'undefined') return;
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const socketUrl = `${protocol}//${window.location.host}/ws`;
+      let socket: WebSocket;
+      try {
+        socket = new WebSocket(socketUrl);
+      } catch {
+        return;
+      }
+      ws = socket;
+
+      socket.addEventListener('open', () => {
+        reconnectDelay = 1000;
+        void (async () => {
+          let idToken: string | undefined;
+          try {
+            if (auth.currentUser) {
+              idToken = await auth.currentUser.getIdToken();
+            }
+          } catch {
+            // Fall back without token if unavailable
+          }
+          if (active && socket.readyState === WebSocket.OPEN) {
+            socket.send(
+              JSON.stringify({
+                type: 'auth',
+                idToken,
+                clientId: CLIENT_ID,
+              })
+            );
+          }
+        })();
+      });
+
+      socket.addEventListener('message', (event) => {
+        if (!active) return;
+        try {
+          const msg = JSON.parse(String(event.data)) as {
+            type?: string;
+            originClientId?: string | null;
+            pulledOrderNos?: string[];
+            scanTimes?: Record<string, string>;
+            sourcesChanged?: boolean;
+            meta?: CloudWorkspaceMeta | null;
+          };
+          if (msg.originClientId && msg.originClientId === CLIENT_ID) {
+            return;
+          }
+
+          if (msg.type === 'joined' && msg.meta?.exists) {
+            const sourcesChanged =
+              msg.meta.sourcesVersion !== lastMetaRef.current.sourcesVersion;
+            const workspaceChanged =
+              msg.meta.updatedAtMs !== lastMetaRef.current.updatedAtMs;
+            if (sourcesChanged || workspaceChanged) {
+              void syncSnapshotFromServer(sourcesChanged);
+            }
+          } else if (
+            (msg.type === 'orders:pulled' || msg.type === 'orders:unpulled') &&
+            Array.isArray(msg.pulledOrderNos)
+          ) {
+            mergeIncomingPulledState(
+              msg.pulledOrderNos,
+              msg.scanTimes && typeof msg.scanTimes === 'object' ? msg.scanTimes : {},
+              msg.meta ?? undefined
+            );
+          } else if (msg.type === 'orders:cleared') {
+            mergeIncomingPulledState([], {}, msg.meta ?? undefined);
+          } else if (msg.type === 'workspace:updated') {
+            void syncSnapshotFromServer(Boolean(msg.sourcesChanged));
+          } else if (msg.type === 'workspace:reset') {
+            void syncSnapshotFromServer(true);
+          }
+        } catch {
+          // Ignore malformed WebSocket payloads
+        }
+      });
+
+      socket.addEventListener('close', () => {
+        if (!active) return;
+        if (ws === socket) ws = null;
+        if (reconnectTimer !== null) {
+          window.clearTimeout(reconnectTimer);
+        }
+        reconnectTimer = window.setTimeout(() => {
+          reconnectDelay = Math.min(5000, reconnectDelay * 2);
+          connectWebSocket();
+        }, reconnectDelay);
+      });
+
+      socket.addEventListener('error', () => {
+        // close event triggers reconnect
+      });
+    };
+
+    connectWebSocket();
+
     const intervalId = window.setInterval(() => {
       void checkRemoteChanges();
-    }, 2000);
+    }, 5000);
 
     const onFocusOrVisible = () => {
       if (document.visibilityState === 'visible') {
@@ -736,6 +952,17 @@ export default function App() {
 
     return () => {
       active = false;
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+      }
+      if (ws) {
+        try {
+          ws.close();
+        } catch {
+          // ignore close errors
+        }
+        ws = null;
+      }
       window.clearInterval(intervalId);
       window.removeEventListener('focus', onFocusOrVisible);
       document.removeEventListener('visibilitychange', onFocusOrVisible);
@@ -746,8 +973,6 @@ export default function App() {
     if (!authReady || !cloudReady || !cloudReadyRef.current) return;
     const sourceOrder = excelSources.map((s) => s.id);
     const sig = JSON.stringify({
-      pulledOrderNos,
-      scanTimes,
       columns,
       dateFilter,
       sourceOrder,
@@ -761,8 +986,8 @@ export default function App() {
     const timer = window.setTimeout(() => {
       fired = true;
       void saveWorkspaceStateToSql({
-        pulledOrderNos,
-        scanTimes,
+        pulledOrderNos: pulledOrderNosRef.current,
+        scanTimes: scanTimesRef.current,
         columns,
         dateFilter,
         sourceOrder,
@@ -799,8 +1024,6 @@ export default function App() {
     authReady,
     activeUid,
     cloudReady,
-    pulledOrderNos,
-    scanTimes,
     columns,
     dateFilter,
     excelSources,
@@ -865,6 +1088,15 @@ export default function App() {
   }, []);
 
   const playAlertSound = useCallback((type: 'double' | 'wrong' | 'ok') => {
+    if (!soundEnabledRef.current) {
+      for (const audioRef of [doubleAudioRef, wrongAudioRef, okAudioRef]) {
+        if (audioRef.current && !audioRef.current.paused) {
+          audioRef.current.pause();
+          audioRef.current.currentTime = 0;
+        }
+      }
+      return;
+    }
     try {
       const src =
         type === 'double'
@@ -904,10 +1136,38 @@ export default function App() {
     }
   }, []);
 
+  const handleToggleSound = useCallback(() => {
+    const next = !soundEnabledRef.current;
+    soundEnabledRef.current = next;
+    setSoundEnabled(next);
+    if (!next) {
+      for (const audioRef of [doubleAudioRef, wrongAudioRef, okAudioRef]) {
+        if (audioRef.current && !audioRef.current.paused) {
+          audioRef.current.pause();
+          audioRef.current.currentTime = 0;
+        }
+      }
+    }
+    try {
+      window.localStorage.setItem('evaxvet-sound-enabled', String(next));
+    } catch {
+      // Ignore storage restrictions
+    }
+    void savePersistedKey('soundEnabled', next);
+    showToast(next ? 'Notification sound turned ON.' : 'Notification sound muted.');
+  }, [showToast]);
+
   const allSourceOrders = useMemo(
     () => excelSources.flatMap((s) => s.records),
     [excelSources]
   );
+
+  const orderLookupIndex = useMemo(
+    () => buildOrderLookupIndex(excelSources),
+    [excelSources]
+  );
+  const orderLookupIndexRef = useRef<OrderLookupIndex>(orderLookupIndex);
+  orderLookupIndexRef.current = orderLookupIndex;
 
   const availableDates = useMemo(() => {
     const unique = new Set<string>();
@@ -953,11 +1213,11 @@ export default function App() {
 
   const sheetMatchedOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
     const matched = sheetOrders.filter((rec) => {
       if (dateFilter !== 'all' && (rec.cells[COL_DATE] || '').trim() !== dateFilter) {
         return false;
       }
-      if (!q) return true;
       return rec.cells.some((cell) => String(cell ?? '').toLowerCase().includes(q));
     });
     return sortOrdersList(matched);
@@ -1013,7 +1273,7 @@ export default function App() {
 
     for (const key of orderedKeys) {
       if (seenOrderNos.has(key)) continue;
-      const hit = lookupOrderInSources(key, excelSources, dateFilter);
+      const hit = lookupOrderInIndex(key, orderLookupIndex, dateFilter);
       if (hit) {
         seenOrderNos.add(key);
         const enriched = attachScanTime(hit.record);
@@ -1062,7 +1322,7 @@ export default function App() {
   }, [
     viewMode,
     sheetMatchedOrders,
-    excelSources,
+    orderLookupIndex,
     orderNoInput,
     pulledOrderNos,
     scanTimes,
@@ -1124,14 +1384,16 @@ export default function App() {
       const cfg = sheetSyncConfigRef.current;
       if (!cfg?.spreadsheetId || !cfg.enabled) {
         setSheetOrders([]);
+        setHasLoadedSheetOrders(false);
+        hasLoadedSheetOrdersRef.current = false;
         setSheetNeedsAuth(false);
         return [];
       }
 
       if (
         !options?.force &&
-        sheetOrdersRef.current.length > 0 &&
-        Date.now() - sheetLastFetchedAtRef.current < 10_000
+        hasLoadedSheetOrdersRef.current &&
+        Date.now() - sheetLastFetchedAtRef.current < 15_000
       ) {
         return sheetOrdersRef.current;
       }
@@ -1162,6 +1424,8 @@ export default function App() {
               sheetName: cfg.sheetName,
             });
             setSheetOrders(res.records);
+            setHasLoadedSheetOrders(true);
+            hasLoadedSheetOrdersRef.current = true;
             sheetLastFetchedAtRef.current = Date.now();
             return res.records;
           } catch (err) {
@@ -1174,6 +1438,8 @@ export default function App() {
                   sheetName: cfg.sheetName,
                 });
                 setSheetOrders(retryRes.records);
+                setHasLoadedSheetOrders(true);
+                hasLoadedSheetOrdersRef.current = true;
                 setSheetNeedsAuth(false);
                 sheetLastFetchedAtRef.current = Date.now();
                 return retryRes.records;
@@ -1206,110 +1472,164 @@ export default function App() {
     [authUser?.email, showToast]
   );
 
+  // Lazy-load Google Sheet: clear cached sheet rows when target config or account changes;
+  // actual Google Sheet rows are fetched only on Search or Refresh.
   useEffect(() => {
     if (!cloudReady) return;
-    if (!sheetSyncConfig?.enabled || !sheetSyncConfig.spreadsheetId) {
-      setSheetOrders([]);
-      setSheetNeedsAuth(false);
-      sheetLastFetchedAtRef.current = 0;
-      return;
-    }
-    void loadOrdersFromConfiguredSheet({ silent: true, force: true });
+    setSheetOrders([]);
+    setHasLoadedSheetOrders(false);
+    hasLoadedSheetOrdersRef.current = false;
+    setSheetNeedsAuth(false);
+    sheetLastFetchedAtRef.current = 0;
   }, [
     cloudReady,
     authUser?.email,
     sheetSyncConfig?.enabled,
     sheetSyncConfig?.spreadsheetId,
     sheetSyncConfig?.sheetName,
-    loadOrdersFromConfiguredSheet,
   ]);
 
-  useEffect(() => {
-    if (!cloudReady || !sheetSyncConfig?.enabled || !sheetSyncConfig.spreadsheetId) return;
-    const trimmed = searchQuery.trim();
-    if (!trimmed) return;
-    const isStale =
-      sheetOrdersRef.current.length === 0 ||
-      Date.now() - sheetLastFetchedAtRef.current > 15_000;
-    if (!isStale) return;
-    const timer = window.setTimeout(() => {
-      void loadOrdersFromConfiguredSheet({ silent: true });
-    }, 350);
-    return () => window.clearTimeout(timer);
-  }, [
-    cloudReady,
-    searchQuery,
-    sheetSyncConfig?.enabled,
-    sheetSyncConfig?.spreadsheetId,
-    loadOrdersFromConfiguredSheet,
-  ]);
+  const mergeRecordsIntoBuffer = useCallback(
+    (buffer: OrderRecord[], incoming: OrderRecord[]) => {
+      const seen = new Set(
+        buffer.map((r) => (r.cells[COL_ORDER_NO] || '').trim().toLowerCase() || r.id)
+      );
+      for (const rec of incoming) {
+        const key = (rec.cells[COL_ORDER_NO] || '').trim().toLowerCase() || rec.id;
+        if (!seen.has(key)) {
+          seen.add(key);
+          buffer.push(rec);
+        }
+      }
+    },
+    []
+  );
 
-  const enqueueSheetAppend = useCallback(
-    (recordsToSync: OrderRecord[], configSnapshot?: SheetSyncConfig | null) => {
+  const runSheetAppendBatch = useCallback(
+    (batch: OrderRecord[], configSnapshot?: SheetSyncConfig | null) => {
       const cfg = configSnapshot ?? sheetSyncConfigRef.current;
-      if (!cfg?.enabled || recordsToSync.length === 0) return;
+      if (!cfg?.enabled || batch.length === 0) return;
 
       const colsToSave =
         cfg.saveAllColumns !== false
           ? columnsRef.current
           : columnsRef.current.filter((c) => c.visible);
 
+      const applySyncedRowsToUi = (syncedRecords: OrderRecord[], appendedCount: number) => {
+        setSheetNeedsAuth(false);
+        if (appendedCount <= 0) return;
+        setSheetSyncedCount((prev) => prev + appendedCount);
+        setSheetOrders((prev) => {
+          const existingNos = new Set(
+            prev
+              .map((r) => (r.cells[COL_ORDER_NO] || '').trim().toLowerCase())
+              .filter(Boolean)
+          );
+          const freshRows: OrderRecord[] = [];
+          for (const rec of syncedRecords) {
+            const orderNoKey = (rec.cells[COL_ORDER_NO] || '').trim().toLowerCase();
+            if (orderNoKey && existingNos.has(orderNoKey)) continue;
+            if (orderNoKey) existingNos.add(orderNoKey);
+            const padded = [...rec.cells];
+            while (padded.length < EXCEL_HEADERS.length) {
+              padded.push('');
+            }
+            freshRows.push({
+              ...rec,
+              id: `gsheet-live-${Date.now()}-${orderNoKey || freshRows.length}`,
+              cells: padded,
+            });
+          }
+          return freshRows.length > 0 ? [...freshRows.reverse(), ...prev] : prev;
+        });
+      };
+
+      const promptReconnect = () => {
+        setSheetNeedsAuth(true);
+        const queuedCount = unsyncedSheetRecordsRef.current.length;
+        showToast(
+          `Google Sheet session expired (${queuedCount} pending). Click Reconnect to auto-save.`,
+          'error',
+          {
+            label: 'Reconnect',
+            onClick: () => {
+              void handleEnsureDriveTokenRef.current?.(false);
+            },
+          }
+        );
+      };
+
       sheetSyncQueueRef.current = sheetSyncQueueRef.current.then(async () => {
+        const currentCfg = sheetSyncConfigRef.current;
+        if (!currentCfg?.enabled || currentCfg.spreadsheetId !== cfg.spreadsheetId) {
+          return;
+        }
+
         let activeToken = getDriveAccessToken();
         if (!activeToken && authUser?.email) {
           activeToken = await trySilentDriveReconnect();
         }
         if (!activeToken) {
-          setSheetNeedsAuth(true);
-          showToast(
-            'Google Sheet Auto-Save needs Google sign-in — open Auto-Save to Sheet.',
-            'error'
-          );
+          mergeRecordsIntoBuffer(unsyncedSheetRecordsRef.current, batch);
+          promptReconnect();
           return;
         }
-        try {
-          const res = await appendOrdersToGoogleSheet(activeToken, {
+
+        const attemptAppend = async (token: string) => {
+          return appendOrdersToGoogleSheet(token, {
             spreadsheetId: cfg.spreadsheetId,
             sheetName: cfg.sheetName,
             columns: colsToSave,
-            records: recordsToSync,
+            records: batch,
             deduplicateByOrderNo: true,
           });
-          if (res.appendedCount > 0) {
-            setSheetSyncedCount((prev) => prev + res.appendedCount);
-            setSheetOrders((prev) => {
-              const existingNos = new Set(
-                prev
-                  .map((r) => (r.cells[COL_ORDER_NO] || '').trim().toLowerCase())
-                  .filter(Boolean)
-              );
-              const freshRows: OrderRecord[] = [];
-              for (const rec of recordsToSync) {
-                const orderNoKey = (rec.cells[COL_ORDER_NO] || '').trim().toLowerCase();
-                if (orderNoKey && existingNos.has(orderNoKey)) continue;
-                if (orderNoKey) existingNos.add(orderNoKey);
-                const padded = [...rec.cells];
-                while (padded.length < EXCEL_HEADERS.length) {
-                  padded.push('');
-                }
-                freshRows.push({
-                  ...rec,
-                  id: `gsheet-live-${Date.now()}-${orderNoKey || freshRows.length}`,
-                  cells: padded,
-                });
-              }
-              return freshRows.length > 0 ? [...freshRows.reverse(), ...prev] : prev;
-            });
-          }
+        };
+
+        try {
+          const res = await attemptAppend(activeToken);
+          applySyncedRowsToUi(batch, res.appendedCount);
         } catch (err) {
           if (err instanceof DriveAuthError) {
             clearDriveAccessToken();
-            setSheetNeedsAuth(true);
+            const refreshed = authUser?.email ? await trySilentDriveReconnect() : null;
+            if (refreshed) {
+              try {
+                const retryRes = await attemptAppend(refreshed);
+                applySyncedRowsToUi(batch, retryRes.appendedCount);
+                return;
+              } catch (retryErr) {
+                if (!(retryErr instanceof DriveAuthError)) {
+                  mergeRecordsIntoBuffer(unsyncedSheetRecordsRef.current, batch);
+                  showToast(
+                    retryErr instanceof Error
+                      ? `Google Sheet auto-save paused: ${retryErr.message}`
+                      : 'Google Sheet auto-save paused.',
+                    'error'
+                  );
+                  return;
+                }
+              }
+            }
+            mergeRecordsIntoBuffer(unsyncedSheetRecordsRef.current, batch);
+            promptReconnect();
+          } else if (err instanceof SheetRateLimitError) {
+            mergeRecordsIntoBuffer(unsyncedSheetRecordsRef.current, batch);
+            if (pendingSheetRetryTimerRef.current !== null) {
+              window.clearTimeout(pendingSheetRetryTimerRef.current);
+            }
+            pendingSheetRetryTimerRef.current = window.setTimeout(() => {
+              pendingSheetRetryTimerRef.current = null;
+              const retryBatch = unsyncedSheetRecordsRef.current.splice(0);
+              if (retryBatch.length > 0 && sheetSyncConfigRef.current?.enabled) {
+                runSheetAppendBatch(retryBatch, sheetSyncConfigRef.current);
+              }
+            }, 8000);
             showToast(
-              'Google Sheet session expired — open Auto-Save to Sheet to reconnect.',
-              'error'
+              'Google Sheets busy — queued scans will retry automatically in a few seconds.',
+              'neutral'
             );
           } else {
+            mergeRecordsIntoBuffer(unsyncedSheetRecordsRef.current, batch);
             showToast(
               err instanceof Error
                 ? `Google Sheet auto-save failed: ${err.message}`
@@ -1320,8 +1640,66 @@ export default function App() {
         }
       });
     },
-    [authUser?.email, showToast]
+    [authUser?.email, mergeRecordsIntoBuffer, showToast]
   );
+
+  const flushPendingSheetBatch = useCallback(
+    (configSnapshot?: SheetSyncConfig | null) => {
+      if (pendingSheetBatchTimerRef.current !== null) {
+        window.clearTimeout(pendingSheetBatchTimerRef.current);
+        pendingSheetBatchTimerRef.current = null;
+      }
+      if (pendingSheetBatchRef.current.length === 0) return;
+      const batch = pendingSheetBatchRef.current.splice(0);
+      runSheetAppendBatch(batch, configSnapshot);
+    },
+    [runSheetAppendBatch]
+  );
+
+  const flushUnsyncedSheetRecords = useCallback(() => {
+    const cfg = sheetSyncConfigRef.current;
+    if (!cfg?.enabled) return;
+    if (pendingSheetBatchRef.current.length > 0) {
+      flushPendingSheetBatch(cfg);
+    }
+    if (unsyncedSheetRecordsRef.current.length > 0) {
+      const pending = unsyncedSheetRecordsRef.current.splice(0);
+      runSheetAppendBatch(pending, cfg);
+    }
+  }, [flushPendingSheetBatch, runSheetAppendBatch]);
+
+  const enqueueSheetAppend = useCallback(
+    (recordsToSync: OrderRecord[], configSnapshot?: SheetSyncConfig | null) => {
+      const cfg = configSnapshot ?? sheetSyncConfigRef.current;
+      if (!cfg?.enabled || recordsToSync.length === 0) return;
+
+      mergeRecordsIntoBuffer(pendingSheetBatchRef.current, recordsToSync);
+
+      if (pendingSheetBatchRef.current.length >= 15) {
+        flushPendingSheetBatch(cfg);
+        return;
+      }
+
+      if (pendingSheetBatchTimerRef.current !== null) {
+        window.clearTimeout(pendingSheetBatchTimerRef.current);
+      }
+      pendingSheetBatchTimerRef.current = window.setTimeout(() => {
+        flushPendingSheetBatch(cfg);
+      }, 650);
+    },
+    [flushPendingSheetBatch, mergeRecordsIntoBuffer]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (pendingSheetBatchTimerRef.current !== null) {
+        window.clearTimeout(pendingSheetBatchTimerRef.current);
+      }
+      if (pendingSheetRetryTimerRef.current !== null) {
+        window.clearTimeout(pendingSheetRetryTimerRef.current);
+      }
+    };
+  }, []);
 
   const handlePullOrderNo = useCallback(() => {
     const tokens = orderNoInput
@@ -1334,6 +1712,7 @@ export default function App() {
 
     const existingPulledSet = new Set(pulledOrderNosRef.current);
     const newTokens: string[] = [];
+    const newTokensSet = new Set<string>();
     const foundTokens: string[] = [];
     const duplicateTokens: string[] = [];
     const missingTokens: string[] = [];
@@ -1357,8 +1736,8 @@ export default function App() {
 
     for (let i = 0; i < tokens.length; i++) {
       const tok = tokens[i];
-      const hit = lookupOrderInSources(tok, excelSources);
-      const alreadyPulled = existingPulledSet.has(tok) || newTokens.includes(tok);
+      const hit = lookupOrderInIndex(tok, orderLookupIndex);
+      const alreadyPulled = existingPulledSet.has(tok) || newTokensSet.has(tok);
       if (alreadyPulled) {
         duplicateTokens.push(tok);
         newScanEntries.push({
@@ -1373,6 +1752,7 @@ export default function App() {
       } else if (hit) {
         foundTokens.push(tok);
         newTokens.push(tok);
+        newTokensSet.add(tok);
         hitSources.add(`File ${hit.sourceIndex + 1} (${hit.filename})`);
         recordsForSheet.push(withSheetScanTime(hit.record));
         newScanEntries.push({
@@ -1424,23 +1804,11 @@ export default function App() {
       scanTimesRef.current = nextScanTimes;
 
       const sourceOrder = excelSourcesRef.current.map((s) => s.id);
-      lastSyncedSigRef.current = JSON.stringify({
-        pulledOrderNos: nextPulled,
-        scanTimes: nextScanTimes,
-        columns: columnsRef.current,
-        dateFilter: dateFilterRef.current,
-        sourceOrder,
-        sheetSyncConfig: sheetSyncConfigRef.current,
-      });
 
       setPulledOrderNos(nextPulled);
       setScanTimes(nextScanTimes);
       void savePersistedKey('pulledOrderNos', nextPulled);
       void savePersistedKey('scanTimes', nextScanTimes);
-
-      if (activeSheetCfg?.enabled && recordsForSheet.length > 0) {
-        enqueueSheetAppend(recordsForSheet, activeSheetCfg);
-      }
 
       if (cloudReadyRef.current) {
         void appendPulledOrdersToSql(
@@ -1458,8 +1826,52 @@ export default function App() {
         )
           .then((res) => {
             lastMetaRef.current = res.meta;
+            const stillInFlight = new Set(inFlightLocalPulledTokensRef.current);
+            for (const tok of newTokens) {
+              stillInFlight.delete(tok);
+            }
+            const mergedPulled = [...res.pulledOrderNos];
+            const mergedScanTimes: Record<string, string> = { ...res.scanTimes };
+            for (const pendingTok of stillInFlight) {
+              if (!mergedPulled.includes(pendingTok)) {
+                mergedPulled.push(pendingTok);
+              }
+              if (scanTimesRef.current[pendingTok]) {
+                mergedScanTimes[pendingTok] = scanTimesRef.current[pendingTok];
+              }
+            }
+            pulledOrderNosRef.current = mergedPulled;
+            scanTimesRef.current = mergedScanTimes;
+            setPulledOrderNos(mergedPulled);
+            setScanTimes(mergedScanTimes);
+            setRenderedCount((prev) => Math.max(prev, BATCH_SIZE, mergedPulled.length));
+
+            const racedDuplicates = newTokens.filter((tok) =>
+              res.duplicateTokens.includes(tok)
+            );
+            if (racedDuplicates.length > 0) {
+              playAlertSound('double');
+              showToast(
+                `Order "${racedDuplicates.join(', ')}" was already scanned on another device.`,
+                'error'
+              );
+            }
+
+            if (activeSheetCfg?.enabled && recordsForSheet.length > 0) {
+              const addedSet = new Set(res.addedTokens);
+              const nonDuplicateRecords = recordsForSheet.filter((rec) => {
+                const k = (rec.cells[COL_ORDER_NO] || '').trim().toLowerCase();
+                return k ? addedSet.has(k) : true;
+              });
+              if (nonDuplicateRecords.length > 0) {
+                enqueueSheetAppend(nonDuplicateRecords, activeSheetCfg);
+              }
+            }
           })
           .catch((err) => {
+            if (activeSheetCfg?.enabled && recordsForSheet.length > 0) {
+              enqueueSheetAppend(recordsForSheet, activeSheetCfg);
+            }
             showToast(
               err instanceof Error ? err.message : 'Failed to auto-sync order code.',
               'error'
@@ -1471,6 +1883,9 @@ export default function App() {
             }
           });
       } else {
+        if (activeSheetCfg?.enabled && recordsForSheet.length > 0) {
+          enqueueSheetAppend(recordsForSheet, activeSheetCfg);
+        }
         for (const tok of newTokens) {
           inFlightLocalPulledTokensRef.current.delete(tok);
         }
@@ -1511,7 +1926,7 @@ export default function App() {
     showToast(
       `Pulled ${newTokens.length} ${newTokens.length === 1 ? 'order' : 'orders'} from ${sourceDesc}.`
     );
-  }, [orderNoInput, excelSources, showToast, playAlertSound, enqueueSheetAppend]);
+  }, [orderNoInput, orderLookupIndex, showToast, playAlertSound, enqueueSheetAppend]);
 
   // Auto-pull scanned barcodes (even without trailing Enter/Tab) or exact Order No. matches
   useEffect(() => {
@@ -1525,7 +1940,7 @@ export default function App() {
     if (tokens.length === 0) return;
 
     const allMatched = tokens.every(
-      (tok) => lookupOrderInSources(tok, excelSources) !== null
+      (tok) => lookupOrderInIndex(tok, orderLookupIndex) !== null
     );
     const isScannerBurst = fastStreakRef.current >= 3;
 
@@ -1539,7 +1954,26 @@ export default function App() {
     }, delayMs);
 
     return () => window.clearTimeout(timer);
-  }, [orderNoInput, excelSources, handlePullOrderNo]);
+  }, [orderNoInput, orderLookupIndex, handlePullOrderNo]);
+
+  const handleSearchSubmit = useCallback(() => {
+    const trimmed = searchInput.trim();
+    setSearchQuery(trimmed);
+    setRenderedCount(BATCH_SIZE);
+    if (
+      trimmed &&
+      cloudReadyRef.current &&
+      sheetSyncConfigRef.current?.enabled &&
+      sheetSyncConfigRef.current.spreadsheetId
+    ) {
+      const isStale =
+        !hasLoadedSheetOrdersRef.current ||
+        Date.now() - sheetLastFetchedAtRef.current > 15_000;
+      if (isStale) {
+        void loadOrdersFromConfiguredSheet({ silent: false });
+      }
+    }
+  }, [searchInput, loadOrdersFromConfiguredSheet]);
 
   const handleDateFilterChange = (date: string) => {
     setDateFilter(date);
@@ -1698,11 +2132,26 @@ export default function App() {
   };
 
   const handleBulkDeleteSelected = () => {
+    const selectedRows = filteredOrders.filter((r) => selectedIds.has(r.id));
+    const sheetTargets = selectedRows.filter((r) => r.id.startsWith('gsheet-'));
+    if (sheetTargets.length > 0 || viewMode === 'sheet') {
+      if (sheetTargets.length === 0) {
+        showToast('Click row(s) in Google Sheet view to select which order to delete.', 'error');
+        return;
+      }
+      setSheetDeleteError(null);
+      setPendingSheetDelete({
+        records: sheetTargets,
+        localFallbackIds: selectedRows
+          .filter((r) => !r.id.startsWith('gsheet-'))
+          .map((r) => r.id),
+      });
+      return;
+    }
+
     const count = selectedIds.size;
     const deletedOrderNos = new Set(
-      filteredOrders
-        .filter((r) => selectedIds.has(r.id))
-        .map((r) => (r.cells[COL_ORDER_NO] || '').trim().toLowerCase())
+      selectedRows.map((r) => (r.cells[COL_ORDER_NO] || '').trim().toLowerCase())
     );
     for (const no of deletedOrderNos) {
       inFlightLocalPulledTokensRef.current.delete(no);
@@ -1731,6 +2180,22 @@ export default function App() {
     }
     setSelectedIds(new Set());
     setOrderNoFocusSignal((prev) => ({ seq: prev.seq + 1, selectText: false }));
+    if (cloudReadyRef.current && deletedOrderNos.size > 0) {
+      pendingWorkspaceWriteCountRef.current += 1;
+      void removePulledOrdersInSql(Array.from(deletedOrderNos))
+        .then((res) => {
+          lastMetaRef.current = res.meta;
+        })
+        .catch((err) => {
+          showToast(err instanceof Error ? err.message : 'Failed to sync deleted orders.', 'error');
+        })
+        .finally(() => {
+          pendingWorkspaceWriteCountRef.current = Math.max(
+            0,
+            pendingWorkspaceWriteCountRef.current - 1
+          );
+        });
+    }
     showToast(`Removed ${count} ${count === 1 ? 'order' : 'orders'} from view.`);
   };
 
@@ -1741,7 +2206,14 @@ export default function App() {
     }
 
     if (filteredOrders.length === 1) {
-      const targetOrderNo = (filteredOrders[0].cells[COL_ORDER_NO] || '')
+      const singleTarget = filteredOrders[0];
+      if (singleTarget.id.startsWith('gsheet-') || viewMode === 'sheet') {
+        setSheetDeleteError(null);
+        setPendingSheetDelete({ records: [singleTarget] });
+        return;
+      }
+
+      const targetOrderNo = (singleTarget.cells[COL_ORDER_NO] || '')
         .trim()
         .toLowerCase();
       inFlightLocalPulledTokensRef.current.delete(targetOrderNo);
@@ -1759,6 +2231,22 @@ export default function App() {
       setOrderNoInput('');
       setSelectedIds(new Set());
       setOrderNoFocusSignal((prev) => ({ seq: prev.seq + 1, selectText: false }));
+      if (cloudReadyRef.current && targetOrderNo) {
+        pendingWorkspaceWriteCountRef.current += 1;
+        void removePulledOrdersInSql([targetOrderNo])
+          .then((res) => {
+            lastMetaRef.current = res.meta;
+          })
+          .catch((err) => {
+            showToast(err instanceof Error ? err.message : 'Failed to sync deleted order.', 'error');
+          })
+          .finally(() => {
+            pendingWorkspaceWriteCountRef.current = Math.max(
+              0,
+              pendingWorkspaceWriteCountRef.current - 1
+            );
+          });
+      }
       showToast('Removed 1 order from view.');
       return;
     }
@@ -1957,8 +2445,6 @@ export default function App() {
     dateFilterRef.current = 'all';
 
     lastSyncedSigRef.current = JSON.stringify({
-      pulledOrderNos: nextPulled,
-      scanTimes: nextScanTimes,
       columns: columnsRef.current,
       dateFilter: 'all',
       sourceOrder,
@@ -2121,6 +2607,9 @@ export default function App() {
     setSelectedIds(new Set());
     pendingSourcesWriteCountRef.current += 1;
     try {
+      if (cloudReadyRef.current) {
+        lastMetaRef.current = (await clearPulledOrdersInSql()).meta;
+      }
       for (const oldSrc of prevSources) {
         if (!oldSrc.isDefault) {
           lastMetaRef.current = await deleteExcelSourceInSql(oldSrc.id);
@@ -2250,14 +2739,6 @@ export default function App() {
         scanTimesRef.current = nextScanTimes;
         inFlightLocalPulledTokensRef.current.add(createdNo);
         const sourceOrder = nextSources.map((s) => s.id);
-        lastSyncedSigRef.current = JSON.stringify({
-          pulledOrderNos: nextPulled,
-          scanTimes: nextScanTimes,
-          columns: columnsRef.current,
-          dateFilter: dateFilterRef.current,
-          sourceOrder,
-          sheetSyncConfig: sheetSyncConfigRef.current,
-        });
         setPulledOrderNos(nextPulled);
         setScanTimes(nextScanTimes);
         setRenderedCount((prev) => Math.max(prev, BATCH_SIZE, nextPulled.length));
@@ -2282,6 +2763,10 @@ export default function App() {
           )
             .then((res) => {
               lastMetaRef.current = res.meta;
+              pulledOrderNosRef.current = res.pulledOrderNos;
+              scanTimesRef.current = res.scanTimes;
+              setPulledOrderNos(res.pulledOrderNos);
+              setScanTimes(res.scanTimes);
             })
             .finally(() => {
               inFlightLocalPulledTokensRef.current.delete(createdNo);
@@ -2295,6 +2780,20 @@ export default function App() {
   };
 
   const handleDeleteOrder = (id: string) => {
+    if (id.startsWith('gsheet-')) {
+      const targetRecord =
+        sheetOrdersRef.current.find((r) => r.id === id) ??
+        filteredOrders.find((r) => r.id === id) ??
+        (orderModalState.record?.id === id ? orderModalState.record : null);
+      if (targetRecord) {
+        setSheetDeleteError(null);
+        setPendingSheetDelete({ records: [targetRecord] });
+      } else {
+        showToast('Google Sheet row was not found.', 'error');
+      }
+      return;
+    }
+
     if (id.startsWith('missing-')) {
       const targetOrderNo = id.slice('missing-'.length).trim().toLowerCase();
       inFlightLocalPulledTokensRef.current.delete(targetOrderNo);
@@ -2310,6 +2809,19 @@ export default function App() {
         next.delete(id);
         return next;
       });
+      if (cloudReadyRef.current && targetOrderNo) {
+        pendingWorkspaceWriteCountRef.current += 1;
+        void removePulledOrdersInSql([targetOrderNo])
+          .then((res) => {
+            lastMetaRef.current = res.meta;
+          })
+          .finally(() => {
+            pendingWorkspaceWriteCountRef.current = Math.max(
+              0,
+              pendingWorkspaceWriteCountRef.current - 1
+            );
+          });
+      }
       showToast('Order deleted.');
       return;
     }
@@ -2363,6 +2875,7 @@ export default function App() {
     prevInputLenRef.current = 0;
     inFlightLocalPulledTokensRef.current.clear();
     setOrderNoInput('');
+    setSearchInput('');
     setSearchQuery('');
     pulledOrderNosRef.current = [];
     setPulledOrderNos([]);
@@ -2373,6 +2886,19 @@ export default function App() {
     setSortState({ columnId: null, direction: null });
     setRenderedCount(BATCH_SIZE);
     setOrderNoFocusSignal((prev) => ({ seq: prev.seq + 1, selectText: false }));
+    if (cloudReadyRef.current) {
+      pendingWorkspaceWriteCountRef.current += 1;
+      void clearPulledOrdersInSql()
+        .then((res) => {
+          lastMetaRef.current = res.meta;
+        })
+        .finally(() => {
+          pendingWorkspaceWriteCountRef.current = Math.max(
+            0,
+            pendingWorkspaceWriteCountRef.current - 1
+          );
+        });
+    }
   };
 
   const handleClearTableOrdersOnly = () => {
@@ -2380,6 +2906,7 @@ export default function App() {
     prevInputLenRef.current = 0;
     inFlightLocalPulledTokensRef.current.clear();
     setOrderNoInput('');
+    setSearchInput('');
     setSearchQuery('');
     pulledOrderNosRef.current = [];
     setPulledOrderNos([]);
@@ -2391,6 +2918,22 @@ export default function App() {
     setRenderedCount(BATCH_SIZE);
     setIsDeleteDataModalOpen(false);
     setOrderNoFocusSignal((prev) => ({ seq: prev.seq + 1, selectText: false }));
+    if (cloudReadyRef.current) {
+      pendingWorkspaceWriteCountRef.current += 1;
+      void clearPulledOrdersInSql()
+        .then((res) => {
+          lastMetaRef.current = res.meta;
+        })
+        .catch((err) => {
+          showToast(err instanceof Error ? err.message : 'Failed to clear table orders.', 'error');
+        })
+        .finally(() => {
+          pendingWorkspaceWriteCountRef.current = Math.max(
+            0,
+            pendingWorkspaceWriteCountRef.current - 1
+          );
+        });
+    }
     showToast('Cleared table orders. Imported Excel files are still kept.');
   };
 
@@ -2400,6 +2943,7 @@ export default function App() {
     inFlightLocalPulledTokensRef.current.clear();
     pendingWorkspaceWriteCountRef.current = 0;
     setOrderNoInput('');
+    setSearchInput('');
     setSearchQuery('');
     pulledOrderNosRef.current = [];
     setPulledOrderNos([]);
@@ -2417,14 +2961,22 @@ export default function App() {
     setSheetSyncConfig(null);
     setSheetOrders([]);
     setSheetNeedsAuth(false);
+    pendingSheetBatchRef.current = [];
+    unsyncedSheetRecordsRef.current = [];
+    if (pendingSheetBatchTimerRef.current !== null) {
+      window.clearTimeout(pendingSheetBatchTimerRef.current);
+      pendingSheetBatchTimerRef.current = null;
+    }
+    if (pendingSheetRetryTimerRef.current !== null) {
+      window.clearTimeout(pendingSheetRetryTimerRef.current);
+      pendingSheetRetryTimerRef.current = null;
+    }
     setViewMode('table');
     setIsDeleteDataModalOpen(false);
     setOrderNoFocusSignal((prev) => ({ seq: prev.seq + 1, selectText: false }));
     void clearPersistedState();
 
     lastSyncedSigRef.current = JSON.stringify({
-      pulledOrderNos: [],
-      scanTimes: {},
       columns,
       dateFilter: 'all',
       sourceOrder: [],
@@ -2451,7 +3003,11 @@ export default function App() {
     async (forceAccountSelect = false): Promise<string | null> => {
       if (!forceAccountSelect) {
         const existingToken = getDriveAccessToken();
-        if (existingToken) return existingToken;
+        if (existingToken) {
+          setSheetNeedsAuth(false);
+          flushUnsyncedSheetRecords();
+          return existingToken;
+        }
       }
 
       setIsSigningIn(true);
@@ -2467,6 +3023,10 @@ export default function App() {
       }
       try {
         const result = await signInWithGoogleDrive({ forceAccountSelect });
+        if (result.accessToken) {
+          setSheetNeedsAuth(false);
+          flushUnsyncedSheetRecords();
+        }
         return result.accessToken;
       } catch (err) {
         preAuthDataRef.current = null;
@@ -2475,8 +3035,94 @@ export default function App() {
         setIsSigningIn(false);
       }
     },
-    [authUser, selectedIds]
+    [authUser, selectedIds, flushUnsyncedSheetRecords]
   );
+  handleEnsureDriveTokenRef.current = handleEnsureDriveToken;
+
+  const executeConfirmedSheetDelete = useCallback(async () => {
+    if (!pendingSheetDelete || pendingSheetDelete.records.length === 0) return;
+    const cfg = sheetSyncConfigRef.current;
+    if (!cfg?.spreadsheetId || !cfg.sheetName) {
+      setSheetDeleteError('No Google Sheet is configured.');
+      return;
+    }
+
+    setIsDeletingFromSheet(true);
+    setSheetDeleteError(null);
+    try {
+      let token = getDriveAccessToken();
+      if (!token && authUser?.email) {
+        token = await trySilentDriveReconnect();
+      }
+      if (!token) {
+        token = await handleEnsureDriveToken(false);
+      }
+      if (!token) {
+        setSheetDeleteError('Google sign-in is required to delete rows from Google Sheet.');
+        return;
+      }
+
+      await sheetSyncQueueRef.current.catch(() => {});
+
+      const targets = pendingSheetDelete.records;
+      let res: { deletedCount: number };
+      try {
+        res = await deleteOrdersFromGoogleSheet(token, {
+          spreadsheetId: cfg.spreadsheetId,
+          sheetName: cfg.sheetName,
+          targetRecords: targets,
+        });
+      } catch (err) {
+        if (err instanceof DriveAuthError) {
+          clearDriveAccessToken();
+          const refreshed = await handleEnsureDriveToken(false);
+          if (!refreshed) {
+            setSheetNeedsAuth(true);
+            setSheetDeleteError('Google Sheet permission expired. Please sign in again.');
+            return;
+          }
+          res = await deleteOrdersFromGoogleSheet(refreshed, {
+            spreadsheetId: cfg.spreadsheetId,
+            sheetName: cfg.sheetName,
+            targetRecords: targets,
+          });
+        } else {
+          throw err;
+        }
+      }
+
+      const targetIdSet = new Set(targets.map((r) => r.id));
+      setSheetOrders((prev) => prev.filter((r) => !targetIdSet.has(r.id)));
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of targetIdSet) next.delete(id);
+        for (const id of pendingSheetDelete.localFallbackIds ?? []) next.delete(id);
+        return next;
+      });
+
+      await loadOrdersFromConfiguredSheet({ silent: true, force: true });
+
+      setPendingSheetDelete(null);
+      setOrderNoFocusSignal((prev) => ({ seq: prev.seq + 1, selectText: false }));
+      showToast(
+        res.deletedCount > 0
+          ? `Deleted ${res.deletedCount} ${res.deletedCount === 1 ? 'order' : 'orders'} from Google Sheet.`
+          : 'Row was not found in Google Sheet — refreshed list.'
+      );
+    } catch (err) {
+      setSheetDeleteError(
+        err instanceof Error ? err.message : 'Failed to delete row(s) from Google Sheet.'
+      );
+    } finally {
+      setIsDeletingFromSheet(false);
+    }
+  }, [
+    pendingSheetDelete,
+    authUser?.email,
+    handleEnsureDriveToken,
+    loadOrdersFromConfiguredSheet,
+    showToast,
+  ]);
 
   const handleOpenDriveModal = useCallback(() => {
     setIsDriveModalOpen(true);
@@ -2510,6 +3156,10 @@ export default function App() {
     };
     try {
       const result = await signInWithGoogleDrive();
+      if (result.accessToken) {
+        setSheetNeedsAuth(false);
+        flushUnsyncedSheetRecords();
+      }
       showToast(
         `Signed in as ${result.user.email || 'Google account'}. Data & Google Drive connected.`
       );
@@ -2540,7 +3190,7 @@ export default function App() {
   const handleSelectRecentScan = useCallback(
     (entry: ScanLogEntry) => {
       const key = entry.orderNo.trim().toLowerCase();
-      const hit = lookupOrderInSources(key, excelSourcesRef.current, 'all');
+      const hit = lookupOrderInIndex(key, orderLookupIndexRef.current, 'all');
       if (hit) {
         setOrderModalState({ isOpen: true, mode: 'edit', record: hit.record });
         return;
@@ -2622,9 +3272,6 @@ export default function App() {
         onRemoveSource={handleRemoveSource}
         onClearAllSources={handleClearAllSources}
         onResetSources={handleResetSources}
-        onNewOrder={() =>
-          setOrderModalState({ isOpen: true, mode: 'create', record: null })
-        }
         onBulkSelectAllFiltered={() =>
           setSelectedIds(new Set(filteredOrders.map((r) => r.id)))
         }
@@ -2636,15 +3283,26 @@ export default function App() {
         isSigningIn={isSigningIn}
         onSignIn={handleGoogleSignIn}
         onSignOut={handleSignOut}
+        soundEnabled={soundEnabled}
+        onToggleSound={handleToggleSound}
       />
 
       {/* 1. Stat Tiles */}
       <StatTiles
         stats={stats}
         priorStats={priorStats}
-        searchQuery={searchQuery}
+        searchQuery={searchInput}
         onSearchQueryChange={(q) => {
-          setSearchQuery(q);
+          setSearchInput(q);
+          if (searchQuery !== '') {
+            setSearchQuery('');
+            setRenderedCount(BATCH_SIZE);
+          }
+        }}
+        onSearchSubmit={handleSearchSubmit}
+        onClearSearch={() => {
+          setSearchInput('');
+          setSearchQuery('');
           setRenderedCount(BATCH_SIZE);
         }}
         viewMode={viewMode}
@@ -2652,16 +3310,25 @@ export default function App() {
           setViewMode(mode);
           setSelectedIds(new Set());
           setRenderedCount(BATCH_SIZE);
-          if (mode === 'sheet' && sheetSyncConfig?.enabled) {
-            void loadOrdersFromConfiguredSheet({ silent: false, force: true });
+          if (
+            mode === 'sheet' &&
+            sheetSyncConfig?.enabled &&
+            searchQuery.trim() &&
+            (!hasLoadedSheetOrdersRef.current ||
+              Date.now() - sheetLastFetchedAtRef.current > 15_000)
+          ) {
+            void loadOrdersFromConfiguredSheet({ silent: false });
           }
         }}
         tableCount={pulledOrderNos.length}
-        sheetCount={sheetOrders.length}
+        sheetCount={hasLoadedSheetOrders ? sheetOrders.length : undefined}
         isSheetConfigured={Boolean(sheetSyncConfig?.enabled && sheetSyncConfig?.spreadsheetId)}
         isLoadingSheetOrders={isLoadingSheetOrders}
         onRefreshSheetOrders={() =>
           void loadOrdersFromConfiguredSheet({ silent: false, force: true })
+        }
+        onNewOrder={() =>
+          setOrderModalState({ isOpen: true, mode: 'create', record: null })
         }
       />
 
@@ -2687,11 +3354,17 @@ export default function App() {
           hasOrderNoInput={hasOrderNoInput}
           orderNoInput={orderNoInput}
           searchQuery={searchQuery}
-          onClearSearch={() => setSearchQuery('')}
+          onClearSearch={() => {
+            setSearchInput('');
+            setSearchQuery('');
+            setRenderedCount(BATCH_SIZE);
+          }}
           sourceSummaries={sourceSummaries}
           isImporting={isImporting}
           viewMode={viewMode}
           sheetMatchCount={sheetMatchCount}
+          sheetTotalCount={sheetOrders.length}
+          hasLoadedSheetOrders={hasLoadedSheetOrders}
           onSwitchToSheetView={() => {
             setViewMode('sheet');
             setSelectedIds(new Set());
@@ -2750,6 +3423,9 @@ export default function App() {
             `Exported ${rowCount.toLocaleString('en-US')} orders to Google Drive (${result.name}).`
           );
         }}
+        onTelegramExportComplete={(message) => {
+          showToast(message);
+        }}
       />
 
       <GoogleDriveModal
@@ -2767,7 +3443,7 @@ export default function App() {
         isAutoConnecting={isAutoConnectingDrive}
         config={sheetSyncConfig}
         syncedCount={sheetSyncedCount}
-        sheetOrdersCount={sheetOrders.length}
+        sheetOrdersCount={hasLoadedSheetOrders ? sheetOrders.length : undefined}
         isLoadingSheetOrders={isLoadingSheetOrders}
         onRefreshSheetOrders={() =>
           void loadOrdersFromConfiguredSheet({ silent: false, force: true })
@@ -2784,7 +3460,7 @@ export default function App() {
           showToast(
             `Google Sheet Auto-Save ON → "${nextConfig.spreadsheetTitle}" (${nextConfig.sheetName}).`
           );
-          void loadOrdersFromConfiguredSheet({ silent: true, force: true });
+          flushUnsyncedSheetRecords();
         }}
         onDisableAutoSave={() => {
           const disabledConfig = sheetSyncConfig
@@ -2793,14 +3469,21 @@ export default function App() {
           sheetSyncConfigRef.current = disabledConfig;
           setSheetSyncConfig(disabledConfig);
           setSheetOrders([]);
+          setHasLoadedSheetOrders(false);
+          hasLoadedSheetOrdersRef.current = false;
           setSheetNeedsAuth(false);
+          pendingSheetBatchRef.current = [];
+          unsyncedSheetRecordsRef.current = [];
+          if (pendingSheetBatchTimerRef.current !== null) {
+            window.clearTimeout(pendingSheetBatchTimerRef.current);
+            pendingSheetBatchTimerRef.current = null;
+          }
           void savePersistedKey('sheetSyncConfig', disabledConfig ?? undefined);
           showToast('Google Sheet Auto-Save turned off.');
         }}
         onManualSyncComplete={(appendedCount, skippedDuplicates) => {
           if (appendedCount > 0) {
             setSheetSyncedCount((prev) => prev + appendedCount);
-            void loadOrdersFromConfiguredSheet({ silent: true, force: true });
           }
           showToast(
             skippedDuplicates > 0
@@ -2820,6 +3503,22 @@ export default function App() {
         }
         onSave={handleSaveOrder}
         onDelete={handleDeleteOrder}
+      />
+
+      <DeleteSheetPinModal
+        isOpen={Boolean(pendingSheetDelete)}
+        targetRecords={pendingSheetDelete?.records ?? []}
+        sheetTitle={sheetSyncConfig?.spreadsheetTitle}
+        sheetName={sheetSyncConfig?.sheetName}
+        isDeleting={isDeletingFromSheet}
+        errorMessage={sheetDeleteError}
+        onClose={() => {
+          if (!isDeletingFromSheet) {
+            setPendingSheetDelete(null);
+            setSheetDeleteError(null);
+          }
+        }}
+        onConfirmDelete={executeConfirmedSheetDelete}
       />
 
       {isDeleteDataModalOpen && (
@@ -2937,6 +3636,19 @@ export default function App() {
           }`}
         >
           <span className="font-body text-body-sm">{toastMessage.text}</span>
+          {toastMessage.action && (
+            <button
+              type="button"
+              onClick={() => {
+                const fn = toastMessage.action?.onClick;
+                setToastMessage(null);
+                fn?.();
+              }}
+              className="px-2.5 py-1 rounded bg-accent text-on-accent font-label text-xs font-semibold hover:bg-accent-hover whitespace-nowrap shrink-0"
+            >
+              {toastMessage.action.label}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setToastMessage(null)}

@@ -27,7 +27,6 @@ interface ListToolbarProps {
   onRemoveSource: (id: string) => void;
   onClearAllSources: () => void;
   onResetSources: () => void;
-  onNewOrder: () => void;
   onBulkSelectAllFiltered: () => void;
   onBulkClearSelection: () => void;
   onBulkMarkPrinted: (printed: boolean) => void;
@@ -37,6 +36,8 @@ interface ListToolbarProps {
   isSigningIn?: boolean;
   onSignIn: () => void;
   onSignOut: () => void;
+  soundEnabled?: boolean;
+  onToggleSound?: () => void;
 }
 
 export const ListToolbar: React.FC<ListToolbarProps> = ({
@@ -65,7 +66,6 @@ export const ListToolbar: React.FC<ListToolbarProps> = ({
   onRemoveSource,
   onClearAllSources,
   onResetSources,
-  onNewOrder,
   onBulkSelectAllFiltered,
   onBulkClearSelection,
   onBulkMarkPrinted,
@@ -75,6 +75,8 @@ export const ListToolbar: React.FC<ListToolbarProps> = ({
   isSigningIn = false,
   onSignIn,
   onSignOut,
+  soundEnabled = true,
+  onToggleSound,
 }) => {
   const [openMenu, setOpenMenu] = useState<'date' | 'bulk' | 'settings' | 'account' | null>(null);
   const toolbarRef = useRef<HTMLElement | null>(null);
@@ -173,14 +175,14 @@ export const ListToolbar: React.FC<ListToolbarProps> = ({
             title={dateFilter === 'all' ? 'Filter by date' : `Date: ${dateFilter}`}
             aria-expanded={openMenu === 'date'}
             aria-haspopup="menu"
-            className={`inline-flex items-center gap-gutter-xs px-2.5 xl:px-3 py-1.5 rounded border transition-colors duration-state-change ease-state-change whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary ${
+            className={`inline-flex items-center gap-gutter-xs px-1.5 sm:px-2.5 xl:px-3 py-1 sm:py-1.5 rounded border transition-colors duration-state-change ease-state-change whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary ${
               dateFilter !== 'all'
                 ? 'bg-primary-soft border-primary text-primary'
                 : 'bg-surface text-ink border-line hover:bg-surface-2'
             }`}
           >
             <span
-              className={`material-symbols-outlined text-lg ${
+              className={`material-symbols-outlined text-base sm:text-lg ${
                 dateFilter !== 'all' ? 'text-primary' : 'text-ink-2'
               }`}
               aria-hidden="true"
@@ -189,14 +191,6 @@ export const ListToolbar: React.FC<ListToolbarProps> = ({
             </span>
             <span className="font-label text-label-md hidden xl:inline">
               {dateFilter === 'all' ? 'Date' : dateFilter}
-            </span>
-            <span
-              className={`material-symbols-outlined text-lg hidden xl:inline ${
-                dateFilter !== 'all' ? 'text-primary' : 'text-ink-2'
-              }`}
-              aria-hidden="true"
-            >
-              expand_more
             </span>
           </button>
 
@@ -273,15 +267,12 @@ export const ListToolbar: React.FC<ListToolbarProps> = ({
             title="Bulk actions"
             aria-expanded={openMenu === 'bulk'}
             aria-haspopup="menu"
-            className="inline-flex items-center gap-gutter-xs px-2.5 xl:px-3 py-1.5 rounded bg-surface text-ink border border-line hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary transition-colors duration-state-change ease-state-change whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-gutter-xs px-1.5 sm:px-2.5 xl:px-3 py-1 sm:py-1.5 rounded bg-surface text-ink border border-line hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary transition-colors duration-state-change ease-state-change whitespace-nowrap shrink-0"
           >
-            <span className="material-symbols-outlined text-lg text-ink-2" aria-hidden="true">
+            <span className="material-symbols-outlined text-base sm:text-lg text-ink-2" aria-hidden="true">
               checklist
             </span>
             <span className="font-label text-label-md hidden xl:inline">Bulk actions</span>
-            <span className="material-symbols-outlined text-lg text-ink-2 hidden xl:inline" aria-hidden="true">
-              expand_more
-            </span>
           </button>
 
           {openMenu === 'bulk' && (
@@ -421,9 +412,9 @@ export const ListToolbar: React.FC<ListToolbarProps> = ({
               ? `Delete ${selectedCount} selected order(s)`
               : 'Delete selected order'
           }
-          className="inline-flex items-center gap-1 px-2.5 py-1.5 xl:px-2 xl:py-1 rounded bg-surface text-danger border border-line hover:bg-danger-soft hover:border-danger/40 disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger transition-colors duration-state-change whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-1 px-1.5 py-1 sm:px-2.5 sm:py-1.5 xl:px-2 xl:py-1 rounded bg-surface text-danger border border-line hover:bg-danger-soft hover:border-danger/40 disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger transition-colors duration-state-change whitespace-nowrap shrink-0"
         >
-          <span className="material-symbols-outlined text-lg xl:text-sm" aria-hidden="true">
+          <span className="material-symbols-outlined text-base sm:text-lg xl:text-sm" aria-hidden="true">
             delete
           </span>
           <span className="font-label text-label-sm hidden xl:inline">
@@ -443,7 +434,7 @@ export const ListToolbar: React.FC<ListToolbarProps> = ({
         >
           <div className="relative flex items-center">
             <span
-              className="material-symbols-outlined text-primary text-lg absolute left-2.5 pointer-events-none"
+              className="material-symbols-outlined text-primary text-base sm:text-lg absolute left-2 sm:left-2.5 pointer-events-none"
               aria-hidden="true"
             >
               tag
@@ -464,7 +455,7 @@ export const ListToolbar: React.FC<ListToolbarProps> = ({
               }}
               aria-label="Scan barcode or enter Order No."
               placeholder="Scan / Enter Order No."
-              className="pl-9 pr-3 py-1.5 rounded bg-surface-2 border border-line font-mono text-mono-sm text-ink placeholder:text-ink-2 focus:border-primary focus:ring-2 focus:ring-accent/45 focus:outline-none w-40 sm:w-44 xl:w-56"
+              className="pl-7 sm:pl-9 pr-2 sm:pr-3 py-1 sm:py-1.5 rounded bg-surface-2 border border-line font-mono text-xs sm:text-mono-sm text-ink placeholder:text-ink-2 focus:border-primary focus:ring-2 focus:ring-accent/45 focus:outline-none w-28 sm:w-44 xl:w-56"
             />
           </div>
           <button
@@ -472,9 +463,9 @@ export const ListToolbar: React.FC<ListToolbarProps> = ({
             disabled={!orderNoInput.trim()}
             aria-label="Pull Order No."
             title="Pull Order No."
-            className="inline-flex items-center gap-1 px-2.5 xl:px-3 py-1.5 rounded bg-accent text-on-accent font-semibold hover:bg-accent-hover disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors duration-state-change whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 px-1.5 sm:px-2.5 xl:px-3 py-1 sm:py-1.5 rounded bg-accent text-on-accent font-semibold hover:bg-accent-hover disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors duration-state-change whitespace-nowrap shrink-0"
           >
-            <span className="material-symbols-outlined text-lg" aria-hidden="true">
+            <span className="material-symbols-outlined text-base sm:text-lg" aria-hidden="true">
               arrow_forward
             </span>
             <span className="font-label text-label-md font-semibold hidden xl:inline">Pull</span>
@@ -498,6 +489,34 @@ export const ListToolbar: React.FC<ListToolbarProps> = ({
           }}
         />
 
+        {onToggleSound && (
+          <button
+            id="sound-toggle-btn"
+            type="button"
+            onClick={onToggleSound}
+            aria-pressed={soundEnabled}
+            aria-label={soundEnabled ? 'Mute notification sound' : 'Turn on notification sound'}
+            title={soundEnabled ? 'Notification sound: ON (Click to mute)' : 'Notification sound: OFF (Click to turn on)'}
+            className={`inline-flex items-center gap-gutter-xs px-1.5 sm:px-2.5 py-1 sm:py-1.5 rounded border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary transition-colors duration-state-change ease-state-change whitespace-nowrap shrink-0 ${
+              soundEnabled
+                ? 'bg-surface text-ink border-line hover:bg-surface-2'
+                : 'bg-danger-soft text-danger border-danger/35 hover:bg-danger-soft/80'
+            }`}
+          >
+            <span
+              className={`material-symbols-outlined text-base sm:text-lg ${
+                soundEnabled ? 'text-primary' : 'text-danger'
+              }`}
+              aria-hidden="true"
+            >
+              {soundEnabled ? 'volume_up' : 'volume_off'}
+            </span>
+            <span className="font-label text-label-md hidden xl:inline">
+              {soundEnabled ? 'Sound' : 'Muted'}
+            </span>
+          </button>
+        )}
+
         {/* Unified Settings Dropdown */}
         <div className="relative">
           <button
@@ -508,14 +527,14 @@ export const ListToolbar: React.FC<ListToolbarProps> = ({
             title="Settings (Import Excel, From Drive, Auto-Save to Sheet, Columns, Delete Data)"
             aria-expanded={openMenu === 'settings'}
             aria-haspopup="menu"
-            className={`inline-flex items-center gap-gutter-xs px-2.5 xl:px-3 py-1.5 rounded border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary transition-colors duration-state-change ease-state-change whitespace-nowrap shrink-0 ${
+            className={`inline-flex items-center gap-gutter-xs px-1.5 sm:px-2.5 xl:px-3 py-1 sm:py-1.5 rounded border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary transition-colors duration-state-change ease-state-change whitespace-nowrap shrink-0 ${
               openMenu === 'settings'
                 ? 'bg-primary-soft border-primary text-primary'
                 : 'bg-surface text-ink border-line hover:bg-surface-2'
             }`}
           >
             <span
-              className={`material-symbols-outlined text-lg ${
+              className={`material-symbols-outlined text-base sm:text-lg ${
                 openMenu === 'settings' ? 'text-primary' : 'text-ink-2'
               }`}
               aria-hidden="true"
@@ -525,19 +544,11 @@ export const ListToolbar: React.FC<ListToolbarProps> = ({
             <span className="font-label text-label-md hidden xl:inline">Settings</span>
             {isSheetAutoSaveEnabled && (
               <span
-                className="w-2 h-2 rounded-full bg-accent shrink-0"
+                className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-accent shrink-0"
                 aria-hidden="true"
                 title="Google Sheet Auto-Save ON"
               />
             )}
-            <span
-              className={`material-symbols-outlined text-lg hidden xl:inline ${
-                openMenu === 'settings' ? 'text-primary' : 'text-ink-2'
-              }`}
-              aria-hidden="true"
-            >
-              expand_more
-            </span>
           </button>
 
           {openMenu === 'settings' && (
@@ -631,6 +642,39 @@ export const ListToolbar: React.FC<ListToolbarProps> = ({
                   </span>
                   <span>Columns</span>
                 </button>
+
+                {onToggleSound && (
+                  <button
+                    id="sound-toggle-menu-btn"
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onToggleSound();
+                    }}
+                    className="w-full text-left px-3 py-2 text-body-sm text-ink hover:bg-surface-2 flex items-center justify-between gap-2"
+                  >
+                    <span className="flex items-center gap-2">
+                      <span
+                        className={`material-symbols-outlined text-base ${
+                          soundEnabled ? 'text-primary' : 'text-danger'
+                        }`}
+                        aria-hidden="true"
+                      >
+                        {soundEnabled ? 'volume_up' : 'volume_off'}
+                      </span>
+                      <span>Notification Sound</span>
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded font-mono text-[11px] font-semibold ${
+                        soundEnabled
+                          ? 'bg-accent text-on-accent'
+                          : 'bg-surface-2 text-ink-2 border border-line'
+                      }`}
+                    >
+                      {soundEnabled ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                )}
               </div>
 
               {/* Excel Lookup Order */}
@@ -776,20 +820,6 @@ export const ListToolbar: React.FC<ListToolbarProps> = ({
           )}
         </div>
 
-        <button
-          id="new-order-btn"
-          type="button"
-          onClick={onNewOrder}
-          aria-label="New Order"
-          title="New Order"
-          className="inline-flex items-center justify-center gap-gutter-sm px-2.5 py-1.5 xl:px-3.5 xl:py-2 rounded bg-primary text-on-primary hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change whitespace-nowrap shrink-0"
-        >
-          <span className="material-symbols-outlined text-lg" aria-hidden="true">
-            add
-          </span>
-          <span className="font-label text-label-lg hidden xl:inline">New Order</span>
-        </button>
-
         {userEmail ? (
           <div className="relative">
             <button
@@ -800,16 +830,13 @@ export const ListToolbar: React.FC<ListToolbarProps> = ({
               aria-label="Synced account menu"
               aria-expanded={openMenu === 'account'}
               aria-haspopup="menu"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-surface text-ink border border-line hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary transition-colors duration-state-change whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-1.5 py-1 sm:px-2.5 sm:py-1.5 rounded bg-surface text-ink border border-line hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary transition-colors duration-state-change whitespace-nowrap shrink-0"
             >
-              <span className="material-symbols-outlined text-lg text-primary" aria-hidden="true">
+              <span className="material-symbols-outlined text-base sm:text-lg text-primary" aria-hidden="true">
                 account_circle
               </span>
               <span className="font-label text-label-md max-w-[120px] truncate hidden xl:inline">
                 {userEmail.split('@')[0]}
-              </span>
-              <span className="material-symbols-outlined text-base text-ink-2 hidden xl:inline" aria-hidden="true">
-                expand_more
               </span>
             </button>
 

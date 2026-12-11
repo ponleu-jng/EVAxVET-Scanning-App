@@ -1,7 +1,6 @@
 import {
   ColumnConfig,
   ExcelSourceFile,
-  SavedScanRecord,
   ScanLogEntry,
   SheetSyncConfig,
 } from '@/src/types/orders';
@@ -19,7 +18,7 @@ export interface PersistedDashboardState {
   selectedIds?: string[];
   sheetSyncConfig?: SheetSyncConfig;
   recentScans?: ScanLogEntry[];
-  savedScans?: SavedScanRecord[];
+  soundEnabled?: boolean;
 }
 
 export type PersistedKey = keyof PersistedDashboardState;
@@ -57,7 +56,7 @@ export async function loadPersistedState(): Promise<PersistedDashboardState> {
         'selectedIds',
         'sheetSyncConfig',
         'recentScans',
-        'savedScans',
+        'soundEnabled',
       ];
       const result: PersistedDashboardState = {};
 

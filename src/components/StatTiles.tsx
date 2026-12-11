@@ -7,6 +7,8 @@ interface StatTilesProps {
   priorStats?: OrderStats | null;
   searchQuery?: string;
   onSearchQueryChange?: (query: string) => void;
+  onSearchSubmit?: () => void;
+  onClearSearch?: () => void;
   viewMode?: 'table' | 'sheet';
   onViewModeChange?: (mode: 'table' | 'sheet') => void;
   tableCount?: number;
@@ -14,19 +16,23 @@ interface StatTilesProps {
   isSheetConfigured?: boolean;
   isLoadingSheetOrders?: boolean;
   onRefreshSheetOrders?: () => void;
+  onNewOrder?: () => void;
 }
 
 export const StatTiles: React.FC<StatTilesProps> = ({
   stats,
   searchQuery = '',
   onSearchQueryChange,
+  onSearchSubmit,
+  onClearSearch,
   viewMode = 'table',
   onViewModeChange,
   tableCount = 0,
-  sheetCount = 0,
+  sheetCount,
   isSheetConfigured = false,
   isLoadingSheetOrders = false,
   onRefreshSheetOrders,
+  onNewOrder,
 }) => {
   return (
     <section
@@ -115,56 +121,99 @@ export const StatTiles: React.FC<StatTilesProps> = ({
         </div>
       </article>
 
-      <div className="flex-1 min-w-0 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-        <div className="relative flex-1 min-w-0 flex items-center">
-          <span
-            className="material-symbols-outlined text-primary text-lg absolute left-3 pointer-events-none"
-            aria-hidden="true"
-          >
-            search
-          </span>
-          <input
-            id="stat-search-input"
-            type="text"
-            role="searchbox"
-            autoComplete="off"
-            value={searchQuery}
-            onChange={(e) => onSearchQueryChange?.(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape' && searchQuery) {
-                e.stopPropagation();
-                onSearchQueryChange?.('');
-              }
-            }}
-            aria-label="Search orders by Order No., name, phone, or address"
-            placeholder={
-              viewMode === 'sheet' || tableCount === 0
-                ? 'Search saved Google Sheet by Order No., Facebook name, phone, address...'
-                : 'Search current table or Google Sheet by Order No., name, phone...'
-            }
-            className="w-full pl-9 pr-8 py-2 rounded-md bg-surface border border-line font-body text-body-sm text-ink placeholder:text-ink-2 focus:border-primary focus:ring-2 focus:ring-accent/45 focus:outline-none transition-colors duration-state-change"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => onSearchQueryChange?.('')}
-              aria-label="Clear search"
-              title="Clear search"
-              className="absolute right-2 inline-flex items-center justify-center w-6 h-6 rounded text-ink-2 hover:text-ink hover:bg-surface-2 transition-colors"
+      <div className="flex-1 min-w-0 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+        <div className="flex-1 min-w-0 flex items-center gap-2">
+          <div className="relative flex-1 min-w-0 flex items-center">
+            <span
+              className="material-symbols-outlined text-primary text-lg absolute left-3 pointer-events-none"
+              aria-hidden="true"
             >
-              <span className="material-symbols-outlined text-base" aria-hidden="true">
-                close
+              search
+            </span>
+            <input
+              id="stat-search-input"
+              type="text"
+              role="searchbox"
+              autoComplete="off"
+              value={searchQuery}
+              onChange={(e) => onSearchQueryChange?.(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && searchQuery) {
+                  e.stopPropagation();
+                  if (onClearSearch) {
+                    onClearSearch();
+                  } else {
+                    onSearchQueryChange?.('');
+                  }
+                }
+              }}
+              aria-label="Search orders by Order No., name, phone, or address"
+              placeholder={
+                viewMode === 'sheet' || tableCount === 0
+                  ? 'Search saved Google Sheet by Order No., Facebook name, phone, address...'
+                  : 'Search current table or Google Sheet by Order No., name, phone...'
+              }
+              className="w-full pl-9 pr-8 py-2 rounded-md bg-surface border border-line font-body text-body-sm text-ink placeholder:text-ink-2 focus:border-primary focus:ring-2 focus:ring-accent/45 focus:outline-none transition-colors duration-state-change"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onClearSearch) {
+                    onClearSearch();
+                  } else {
+                    onSearchQueryChange?.('');
+                  }
+                }}
+                aria-label="Clear search"
+                title="Clear search"
+                className="absolute right-2 inline-flex items-center justify-center w-6 h-6 rounded text-ink-2 hover:text-ink hover:bg-surface-2 transition-colors"
+              >
+                <span className="material-symbols-outlined text-base" aria-hidden="true">
+                  close
+                </span>
+              </button>
+            )}
+          </div>
+
+          <button
+            id="stat-search-btn"
+            type="button"
+            disabled={!searchQuery.trim()}
+            onClick={() => onSearchSubmit?.()}
+            aria-label="Search"
+            title="Search"
+            className="h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-md bg-secondary text-on-secondary hover:bg-primary disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors duration-state-change ease-state-change whitespace-nowrap shrink-0"
+          >
+            <span className="material-symbols-outlined text-lg" aria-hidden="true">
+              search
+            </span>
+            <span className="font-label text-label-md">Search</span>
+          </button>
+
+          {onNewOrder && (
+            <button
+              id="new-order-btn"
+              type="button"
+              onClick={onNewOrder}
+              aria-label="New Order"
+              title="New Order"
+              className="h-9 inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 rounded-md bg-primary text-on-primary hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 transition-colors duration-state-change ease-state-change whitespace-nowrap shrink-0"
+            >
+              <span className="material-symbols-outlined text-lg" aria-hidden="true">
+                add
               </span>
+              <span className="font-label text-label-md hidden sm:inline">New Order</span>
             </button>
           )}
         </div>
 
         {onViewModeChange && (
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0 lg:min-w-56 xl:min-w-64">
             <div
               role="tablist"
               aria-label="Order table source"
-              className="inline-flex items-center p-0.5 rounded-md bg-surface border border-line"
+              className="flex-1 h-9 flex items-center p-0.5 rounded-md bg-surface border border-line"
             >
               <button
                 id="view-mode-table-btn"
@@ -172,7 +221,7 @@ export const StatTiles: React.FC<StatTilesProps> = ({
                 role="tab"
                 aria-selected={viewMode === 'table'}
                 onClick={() => onViewModeChange('table')}
-                className={`px-2.5 py-1.5 rounded text-xs font-label font-medium whitespace-nowrap transition-colors duration-state-change ${
+                className={`flex-1 h-full inline-flex items-center justify-center px-2.5 rounded text-xs font-label font-medium whitespace-nowrap transition-colors duration-state-change ${
                   viewMode === 'table'
                     ? 'bg-secondary text-on-secondary'
                     : 'text-ink-2 hover:text-ink hover:bg-surface-2'
@@ -186,13 +235,13 @@ export const StatTiles: React.FC<StatTilesProps> = ({
                 role="tab"
                 aria-selected={viewMode === 'sheet'}
                 onClick={() => onViewModeChange('sheet')}
-                className={`px-2.5 py-1.5 rounded text-xs font-label font-medium whitespace-nowrap transition-colors duration-state-change ${
+                className={`flex-1 h-full inline-flex items-center justify-center px-2.5 rounded text-xs font-label whitespace-nowrap transition-colors duration-state-change ${
                   viewMode === 'sheet'
-                    ? 'bg-primary text-on-primary'
-                    : 'text-ink-2 hover:text-ink hover:bg-surface-2'
+                    ? 'bg-accent text-on-accent font-semibold'
+                    : 'text-ink-2 font-medium hover:text-ink hover:bg-surface-2'
                 }`}
               >
-                Google Sheet ({sheetCount.toLocaleString('en-US')})
+                Saved{sheetCount !== undefined ? ` (${sheetCount.toLocaleString('en-US')})` : ''}
               </button>
             </div>
 

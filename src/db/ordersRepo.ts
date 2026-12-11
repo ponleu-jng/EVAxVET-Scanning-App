@@ -322,33 +322,40 @@ export async function saveWorkspaceState(
   const sanitized = sanitizeState(stateInput);
   try {
     return await withSqlRetry(async () => {
-      const ws = await ensureWorkspaceRow(workspaceKey, authUser, sanitized);
-      const now = new Date();
-      const updated = await db
-        .update(workspaces)
-        .set({
-          pulledOrderNos: sanitized.pulledOrderNos,
-          scanTimes: sanitized.scanTimes ?? {},
-          columns: sanitized.columns,
-          dateFilter: sanitized.dateFilter,
-          sourceOrder: sanitized.sourceOrder,
-          ...(sanitized.sheetSyncConfig !== undefined
-            ? { sheetSyncConfig: sanitized.sheetSyncConfig }
-            : {}),
-          hasInitialized: sanitized.hasInitialized,
-          updatedAt: now,
-        })
-        .where(eq(workspaces.id, ws.id))
-        .returning({
-          updatedAt: workspaces.updatedAt,
-          sourcesVersion: workspaces.sourcesVersion,
-        });
+      await ensureWorkspaceRow(workspaceKey, authUser, sanitized);
+      return db.transaction(async (tx) => {
+        const wsRows = await tx
+          .select()
+          .from(workspaces)
+          .where(eq(workspaces.workspaceKey, workspaceKey))
+          .limit(1)
+          .for('update');
+        const ws = wsRows[0];
+        const now = new Date();
+        const updated = await tx
+          .update(workspaces)
+          .set({
+            columns: sanitized.columns,
+            dateFilter: sanitized.dateFilter,
+            sourceOrder: sanitized.sourceOrder,
+            ...(sanitized.sheetSyncConfig !== undefined
+              ? { sheetSyncConfig: sanitized.sheetSyncConfig }
+              : {}),
+            hasInitialized: sanitized.hasInitialized,
+            updatedAt: now,
+          })
+          .where(eq(workspaces.id, ws.id))
+          .returning({
+            updatedAt: workspaces.updatedAt,
+            sourcesVersion: workspaces.sourcesVersion,
+          });
 
-      return {
-        exists: true,
-        updatedAtMs: updated[0].updatedAt.getTime(),
-        sourcesVersion: updated[0].sourcesVersion,
-      };
+        return {
+          exists: true,
+          updatedAtMs: updated[0].updatedAt.getTime(),
+          sourcesVersion: updated[0].sourcesVersion,
+        };
+      });
     });
   } catch (error) {
     console.error('Database workspace save failed:', error);
@@ -362,7 +369,13 @@ export async function appendPulledOrders(
   fallbackInput: Partial<WorkspaceStateInput>,
   authUser?: { uid: string; email: string } | null,
   newScanTimesInput?: unknown
-): Promise<{ meta: WorkspaceMetaResult; pulledOrderNos: string[] }> {
+): Promise<{
+  meta: WorkspaceMetaResult;
+  pulledOrderNos: string[];
+  scanTimes: Record<string, string>;
+  addedTokens: string[];
+  duplicateTokens: string[];
+}> {
   const cleaned = Array.from(
     new Set(
       newOrderNos
@@ -381,105 +394,296 @@ export async function appendPulledOrders(
       }
 
       return db.transaction(async (tx) => {
-      let wsRows = await tx
-        .select()
-        .from(workspaces)
-        .where(eq(workspaces.workspaceKey, workspaceKey))
-        .limit(1);
-
-      if (wsRows.length === 0) {
-        const mergedInitial = [...fallback.pulledOrderNos];
-        for (const tok of cleaned) {
-          if (!mergedInitial.includes(tok)) mergedInitial.push(tok);
-        }
-        const mergedScanTimes: Record<string, string> = {
-          ...(fallback.scanTimes ?? {}),
-          ...incomingScanTimes,
-        };
-        const now = new Date();
-        const userRow = authUser?.uid
-          ? await getOrCreateUser(authUser.uid, authUser.email || '')
-          : null;
-
-        await tx
-          .insert(workspaces)
-          .values({
-            workspaceKey,
-            userId: userRow?.id ?? null,
-            pulledOrderNos: mergedInitial.slice(0, 5000),
-            scanTimes: mergedScanTimes,
-            columns: fallback.columns,
-            dateFilter: fallback.dateFilter,
-            sourceOrder: fallback.sourceOrder,
-            sheetSyncConfig: fallback.sheetSyncConfig ?? null,
-            hasInitialized: true,
-            sourcesVersion: 1,
-            updatedAt: now,
-          })
-          .onConflictDoNothing({ target: workspaces.workspaceKey });
-
-        wsRows = await tx
+        let wsRows = await tx
           .select()
           .from(workspaces)
           .where(eq(workspaces.workspaceKey, workspaceKey))
-          .limit(1);
-      }
+          .limit(1)
+          .for('update');
 
-      const ws = wsRows[0];
-      const existing = Array.isArray(ws.pulledOrderNos) ? [...ws.pulledOrderNos] : [];
-      const existingScanTimes = sanitizeScanTimes(ws.scanTimes);
-      let changed = !ws.hasInitialized;
-      for (const tok of cleaned) {
-        if (!existing.includes(tok)) {
-          existing.push(tok);
-          changed = true;
-        }
-        if (incomingScanTimes[tok] && existingScanTimes[tok] !== incomingScanTimes[tok]) {
-          existingScanTimes[tok] = incomingScanTimes[tok];
-          changed = true;
-        }
-      }
-      const bounded = existing.slice(0, 5000);
+        if (wsRows.length === 0) {
+          const mergedInitial = [...fallback.pulledOrderNos];
+          for (const tok of cleaned) {
+            if (!mergedInitial.includes(tok)) mergedInitial.push(tok);
+          }
+          const mergedScanTimes: Record<string, string> = {
+            ...(fallback.scanTimes ?? {}),
+            ...incomingScanTimes,
+          };
+          const now = new Date();
+          const userRow = authUser?.uid
+            ? await getOrCreateUser(authUser.uid, authUser.email || '')
+            : null;
 
-      if (!changed) {
+          await tx
+            .insert(workspaces)
+            .values({
+              workspaceKey,
+              userId: userRow?.id ?? null,
+              pulledOrderNos: mergedInitial.slice(0, 5000),
+              scanTimes: mergedScanTimes,
+              columns: fallback.columns,
+              dateFilter: fallback.dateFilter,
+              sourceOrder: fallback.sourceOrder,
+              sheetSyncConfig: fallback.sheetSyncConfig ?? null,
+              hasInitialized: true,
+              sourcesVersion: 1,
+              updatedAt: now,
+            })
+            .onConflictDoNothing({ target: workspaces.workspaceKey });
+
+          wsRows = await tx
+            .select()
+            .from(workspaces)
+            .where(eq(workspaces.workspaceKey, workspaceKey))
+            .limit(1)
+            .for('update');
+
+          if (wsRows.length > 0 && wsRows[0].hasInitialized) {
+            // Another device inserted right before us; merge into existing row below
+          } else if (wsRows.length > 0) {
+            const ws = wsRows[0];
+            return {
+              meta: {
+                exists: true,
+                updatedAtMs: ws.updatedAt.getTime(),
+                sourcesVersion: ws.sourcesVersion,
+              },
+              pulledOrderNos: Array.isArray(ws.pulledOrderNos) ? ws.pulledOrderNos : [],
+              scanTimes: sanitizeScanTimes(ws.scanTimes),
+              addedTokens: cleaned,
+              duplicateTokens: [],
+            };
+          }
+        }
+
+        const ws = wsRows[0];
+        const existing = Array.isArray(ws.pulledOrderNos) ? [...ws.pulledOrderNos] : [];
+        const existingScanTimes = sanitizeScanTimes(ws.scanTimes);
+        const addedTokens: string[] = [];
+        const duplicateTokens: string[] = [];
+        let changed = !ws.hasInitialized;
+
+        for (const tok of cleaned) {
+          if (!existing.includes(tok)) {
+            existing.push(tok);
+            addedTokens.push(tok);
+            changed = true;
+            if (incomingScanTimes[tok]) {
+              existingScanTimes[tok] = incomingScanTimes[tok];
+            }
+          } else {
+            duplicateTokens.push(tok);
+            if (!existingScanTimes[tok] && incomingScanTimes[tok]) {
+              existingScanTimes[tok] = incomingScanTimes[tok];
+              changed = true;
+            }
+          }
+        }
+        const bounded = existing.slice(0, 5000);
+
+        if (!changed) {
+          return {
+            meta: {
+              exists: true,
+              updatedAtMs: ws.updatedAt.getTime(),
+              sourcesVersion: ws.sourcesVersion,
+            },
+            pulledOrderNos: bounded,
+            scanTimes: existingScanTimes,
+            addedTokens,
+            duplicateTokens,
+          };
+        }
+
+        const now = new Date();
+        const updated = await tx
+          .update(workspaces)
+          .set({
+            pulledOrderNos: bounded,
+            scanTimes: existingScanTimes,
+            hasInitialized: true,
+            updatedAt: now,
+          })
+          .where(eq(workspaces.id, ws.id))
+          .returning({
+            updatedAt: workspaces.updatedAt,
+            sourcesVersion: workspaces.sourcesVersion,
+          });
+
         return {
           meta: {
             exists: true,
-            updatedAtMs: ws.updatedAt.getTime(),
-            sourcesVersion: ws.sourcesVersion,
+            updatedAtMs: updated[0].updatedAt.getTime(),
+            sourcesVersion: updated[0].sourcesVersion,
           },
           pulledOrderNos: bounded,
-        };
-      }
-
-      const now = new Date();
-      const updated = await tx
-        .update(workspaces)
-        .set({
-          pulledOrderNos: bounded,
           scanTimes: existingScanTimes,
-          hasInitialized: true,
-          updatedAt: now,
-        })
-        .where(eq(workspaces.id, ws.id))
-        .returning({
-          updatedAt: workspaces.updatedAt,
-          sourcesVersion: workspaces.sourcesVersion,
-        });
-
-      return {
-        meta: {
-          exists: true,
-          updatedAtMs: updated[0].updatedAt.getTime(),
-          sourcesVersion: updated[0].sourcesVersion,
-        },
-        pulledOrderNos: bounded,
-      };
+          addedTokens,
+          duplicateTokens,
+        };
       });
     });
   } catch (error) {
     console.error('Database append pulled orders failed:', error);
     throw new Error('Failed to sync scanned order code.', { cause: error });
+  }
+}
+
+export async function removePulledOrders(
+  workspaceKey: string,
+  orderNosToRemove: string[]
+): Promise<{
+  meta: WorkspaceMetaResult;
+  pulledOrderNos: string[];
+  scanTimes: Record<string, string>;
+  removedTokens: string[];
+}> {
+  const removeSet = new Set(
+    orderNosToRemove
+      .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+      .map((s) => s.trim().toLowerCase())
+  );
+
+  try {
+    return await withSqlRetry(() =>
+      db.transaction(async (tx) => {
+        const wsRows = await tx
+          .select()
+          .from(workspaces)
+          .where(eq(workspaces.workspaceKey, workspaceKey))
+          .limit(1)
+          .for('update');
+
+        if (wsRows.length === 0) {
+          return {
+            meta: { exists: false, updatedAtMs: 0, sourcesVersion: 0 },
+            pulledOrderNos: [],
+            scanTimes: {},
+            removedTokens: [],
+          };
+        }
+
+        const ws = wsRows[0];
+        const existing = Array.isArray(ws.pulledOrderNos) ? ws.pulledOrderNos : [];
+        const existingScanTimes = sanitizeScanTimes(ws.scanTimes);
+        const removedTokens: string[] = [];
+        const nextPulled = existing.filter((tok) => {
+          const key = String(tok).trim().toLowerCase();
+          if (removeSet.has(key)) {
+            removedTokens.push(key);
+            return false;
+          }
+          return true;
+        });
+
+        let scanTimeChanged = false;
+        for (const key of removeSet) {
+          if (key in existingScanTimes) {
+            delete existingScanTimes[key];
+            scanTimeChanged = true;
+          }
+        }
+
+        if (removedTokens.length === 0 && !scanTimeChanged) {
+          return {
+            meta: {
+              exists: true,
+              updatedAtMs: ws.updatedAt.getTime(),
+              sourcesVersion: ws.sourcesVersion,
+            },
+            pulledOrderNos: existing,
+            scanTimes: existingScanTimes,
+            removedTokens: [],
+          };
+        }
+
+        const now = new Date();
+        const updated = await tx
+          .update(workspaces)
+          .set({
+            pulledOrderNos: nextPulled,
+            scanTimes: existingScanTimes,
+            updatedAt: now,
+          })
+          .where(eq(workspaces.id, ws.id))
+          .returning({
+            updatedAt: workspaces.updatedAt,
+            sourcesVersion: workspaces.sourcesVersion,
+          });
+
+        return {
+          meta: {
+            exists: true,
+            updatedAtMs: updated[0].updatedAt.getTime(),
+            sourcesVersion: updated[0].sourcesVersion,
+          },
+          pulledOrderNos: nextPulled,
+          scanTimes: existingScanTimes,
+          removedTokens,
+        };
+      })
+    );
+  } catch (error) {
+    console.error('Database remove pulled orders failed:', error);
+    throw new Error('Failed to remove scanned order code.', { cause: error });
+  }
+}
+
+export async function clearPulledOrders(
+  workspaceKey: string
+): Promise<{
+  meta: WorkspaceMetaResult;
+  pulledOrderNos: string[];
+  scanTimes: Record<string, string>;
+}> {
+  try {
+    return await withSqlRetry(() =>
+      db.transaction(async (tx) => {
+        const wsRows = await tx
+          .select()
+          .from(workspaces)
+          .where(eq(workspaces.workspaceKey, workspaceKey))
+          .limit(1)
+          .for('update');
+
+        if (wsRows.length === 0) {
+          return {
+            meta: { exists: false, updatedAtMs: 0, sourcesVersion: 0 },
+            pulledOrderNos: [],
+            scanTimes: {},
+          };
+        }
+
+        const ws = wsRows[0];
+        const now = new Date();
+        const updated = await tx
+          .update(workspaces)
+          .set({
+            pulledOrderNos: [],
+            scanTimes: {},
+            updatedAt: now,
+          })
+          .where(eq(workspaces.id, ws.id))
+          .returning({
+            updatedAt: workspaces.updatedAt,
+            sourcesVersion: workspaces.sourcesVersion,
+          });
+
+        return {
+          meta: {
+            exists: true,
+            updatedAtMs: updated[0].updatedAt.getTime(),
+            sourcesVersion: updated[0].sourcesVersion,
+          },
+          pulledOrderNos: [],
+          scanTimes: {},
+        };
+      })
+    );
+  } catch (error) {
+    console.error('Database clear pulled orders failed:', error);
+    throw new Error('Failed to clear table orders.', { cause: error });
   }
 }
 
@@ -497,9 +701,16 @@ export async function saveExcelSource(
 
   try {
     return await withSqlRetry(async () => {
-      const ws = await ensureWorkspaceRow(workspaceKey, authUser);
+      const wsSeed = await ensureWorkspaceRow(workspaceKey, authUser);
 
       return db.transaction(async (tx) => {
+      const lockedWs = await tx
+        .select()
+        .from(workspaces)
+        .where(eq(workspaces.id, wsSeed.id))
+        .limit(1)
+        .for('update');
+      const ws = lockedWs[0];
       const now = new Date();
       const existingSources = await tx
         .select()

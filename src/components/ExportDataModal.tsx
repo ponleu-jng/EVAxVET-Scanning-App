@@ -13,7 +13,19 @@ import {
   safeGoogleDriveUrl,
   uploadFileToGoogleDrive,
 } from '@/src/utils/googleDriveUtils';
+import {
+  blobToBase64,
+  buildExcelCaption,
+  detectTelegramChats,
+  fetchTelegramStatus,
+  sendExcelToTelegram,
+  TelegramConfigStatus,
+  TelegramDetectedChat,
+  toExcelFilename,
+} from '@/src/utils/telegramUtils';
 import { clearDriveAccessToken, getDriveAccessToken } from '@/src/firebase';
+
+const TELEGRAM_CHAT_ID_STORAGE_KEY = 'evaxvet_telegram_chat_id';
 
 interface ExportDataModalProps {
   isOpen: boolean;
@@ -25,6 +37,7 @@ interface ExportDataModalProps {
   onExportComplete: (filename: string, rowCount: number) => void;
   onEnsureDriveToken: () => Promise<string | null>;
   onDriveExportComplete?: (result: DriveUploadResult, rowCount: number) => void;
+  onTelegramExportComplete?: (message: string) => void;
 }
 
 function getLocalExportDate(): string {
@@ -49,6 +62,7 @@ export const ExportDataModal: React.FC<ExportDataModalProps> = ({
   onExportComplete,
   onEnsureDriveToken,
   onDriveExportComplete,
+  onTelegramExportComplete,
 }) => {
   const [format, setFormat] = useState<ExportFormat>('xlsx');
   const [rowScope, setRowScope] = useState<ExportRowScope>('all');
@@ -62,6 +76,24 @@ export const ExportDataModal: React.FC<ExportDataModalProps> = ({
   const [isUploadingDrive, setIsUploadingDrive] = useState(false);
   const [driveError, setDriveError] = useState<string | null>(null);
   const [driveSuccess, setDriveSuccess] = useState<DriveUploadResult | null>(null);
+
+  const [telegramChatId, setTelegramChatId] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem(TELEGRAM_CHAT_ID_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [telegramStatus, setTelegramStatus] = useState<TelegramConfigStatus | null>(null);
+  const [detectedChats, setDetectedChats] = useState<TelegramDetectedChat[]>([]);
+  const [isDetectingChats, setIsDetectingChats] = useState(false);
+  const [hasSearchedChats, setHasSearchedChats] = useState(false);
+  const [isSendingTelegram, setIsSendingTelegram] = useState(false);
+  const [telegramError, setTelegramError] = useState<string | null>(null);
+  const [telegramNotice, setTelegramNotice] = useState<{
+    message: string;
+    showOpenTelegram?: boolean;
+  } | null>(null);
 
   const visibleColumns = useMemo(
     () => columns.filter((c) => c.visible),
@@ -79,6 +111,13 @@ export const ExportDataModal: React.FC<ExportDataModalProps> = ({
       setRowScope(defaultScope);
       setDriveError(null);
       setDriveSuccess(null);
+      setTelegramError(null);
+      setTelegramNotice(null);
+      setDetectedChats([]);
+      setHasSearchedChats(false);
+      void fetchTelegramStatus()
+        .then((status) => setTelegramStatus(status))
+        .catch(() => {});
     }
   }, [isOpen, selectedOrders.length, filteredOrders.length, allOrders.length]);
 
@@ -207,6 +246,117 @@ export const ExportDataModal: React.FC<ExportDataModalProps> = ({
       }
     } finally {
       setIsUploadingDrive(false);
+    }
+  };
+
+  const handleTelegramChatIdChange = (val: string) => {
+    setTelegramChatId(val);
+    try {
+      window.localStorage.setItem(TELEGRAM_CHAT_ID_STORAGE_KEY, val);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleDetectTelegramChats = async () => {
+    setTelegramError(null);
+    setIsDetectingChats(true);
+    try {
+      const chats = await detectTelegramChats();
+      setDetectedChats(chats);
+      setHasSearchedChats(true);
+      if (chats.length === 1 && !telegramChatId.trim()) {
+        handleTelegramChatIdChange(chats[0].id);
+      }
+    } catch (err) {
+      setTelegramError(
+        err instanceof Error ? err.message : 'Failed to detect Telegram group chats.'
+      );
+    } finally {
+      setIsDetectingChats(false);
+    }
+  };
+
+  const handleExportExcelToTelegram = async () => {
+    setTelegramError(null);
+    setTelegramNotice(null);
+    setIsSendingTelegram(true);
+    try {
+      const excelFilename = toExcelFilename(filename);
+      const rawRows = targetRows.map((r) => r.cells);
+      const { blob, mimeType, safeFilename } = buildExportBlob({
+        rows: rawRows,
+        columns: targetColumns,
+        format: 'xlsx',
+        filename: excelFilename,
+        includeSummary,
+      });
+      const caption = buildExcelCaption(rawRows, safeFilename);
+
+      const status =
+        telegramStatus ?? (await fetchTelegramStatus().catch(() => ({ botConfigured: false, hasDefaultChatId: false })));
+      setTelegramStatus(status);
+
+      if (status.botConfigured) {
+        const trimmedChatId = telegramChatId.trim();
+        const fileBase64 = await blobToBase64(blob);
+        const result = await sendExcelToTelegram({
+          ...(trimmedChatId ? { chatId: trimmedChatId } : {}),
+          filename: safeFilename,
+          mimeType,
+          fileBase64,
+          caption,
+        });
+        const destLabel = result.chatTitle
+          ? `Telegram group "${result.chatTitle}"`
+          : 'Telegram group chat';
+        const msg = `Sent ${safeFilename} to ${destLabel}.`;
+        setTelegramNotice({ message: msg });
+        onTelegramExportComplete?.(msg);
+        return;
+      }
+
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        const excelFile = new File([blob], safeFilename, { type: mimeType });
+        const canShareFiles =
+          typeof navigator.canShare === 'function' && navigator.canShare({ files: [excelFile] });
+        if (canShareFiles) {
+          try {
+            await navigator.share({
+              files: [excelFile],
+              title: safeFilename,
+              text: caption,
+            });
+            const msg = `Shared ${safeFilename} to Telegram.`;
+            setTelegramNotice({ message: msg });
+            onTelegramExportComplete?.(msg);
+            return;
+          } catch (shareErr) {
+            if (shareErr instanceof Error && shareErr.name === 'AbortError') {
+              return;
+            }
+          }
+        }
+      }
+
+      exportOrdersFile({
+        rows: rawRows,
+        columns: targetColumns,
+        format: 'xlsx',
+        filename: safeFilename,
+        includeSummary,
+      });
+      setTelegramNotice({
+        message: `Downloaded ${safeFilename}. Open Telegram to send it to your group chat (or add TELEGRAM_BOT_TOKEN in Settings → Secrets for 1-click auto-send).`,
+        showOpenTelegram: true,
+      });
+      onTelegramExportComplete?.(`Downloaded ${safeFilename} for Telegram.`);
+    } catch (err) {
+      setTelegramError(
+        err instanceof Error ? err.message : 'Failed to export Excel file to Telegram.'
+      );
+    } finally {
+      setIsSendingTelegram(false);
     }
   };
 
@@ -440,6 +590,83 @@ export const ExportDataModal: React.FC<ExportDataModalProps> = ({
                 Convert to Google Sheet when exporting to Google Drive
               </span>
             </label>
+
+            {telegramStatus?.botConfigured && (
+              <div className="pt-2 flex flex-col gap-1.5">
+                <label
+                  htmlFor="telegram-chat-id-input"
+                  className="font-label text-label-sm text-ink"
+                >
+                  Telegram Group Chat ID
+                  {telegramStatus.hasDefaultChatId
+                    ? ' (optional — leave blank for default group)'
+                    : ''}
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="telegram-chat-id-input"
+                    type="text"
+                    value={telegramChatId}
+                    onChange={(e) => handleTelegramChatIdChange(e.target.value)}
+                    placeholder={
+                      telegramStatus.hasDefaultChatId
+                        ? 'Using server default group (or enter -100...)'
+                        : 'e.g. -1001234567890 or @groupusername'
+                    }
+                    className="flex-1 min-w-0 px-3 py-1.5 rounded bg-surface-2 border border-line font-mono text-mono-sm text-ink placeholder:text-ink-2 focus:border-primary focus:ring-1 focus:ring-primary focus:outline-none"
+                  />
+                  <button
+                    id="detect-telegram-chats-btn"
+                    type="button"
+                    disabled={isDetectingChats}
+                    onClick={() => void handleDetectTelegramChats()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-surface border border-line font-label text-xs text-ink hover:bg-surface-2 disabled:opacity-50 whitespace-nowrap shrink-0"
+                    title="Auto-detect groups where your bot recently received a message"
+                  >
+                    <span
+                      className={`material-symbols-outlined text-sm ${
+                        isDetectingChats ? 'animate-spin' : ''
+                      }`}
+                      aria-hidden="true"
+                    >
+                      {isDetectingChats ? 'progress_activity' : 'search'}
+                    </span>
+                    <span>{isDetectingChats ? 'Detecting...' : 'Detect Groups'}</span>
+                  </button>
+                </div>
+
+                {detectedChats.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {detectedChats.map((chat) => {
+                      const active = telegramChatId.trim() === chat.id;
+                      return (
+                        <button
+                          key={chat.id}
+                          type="button"
+                          onClick={() => handleTelegramChatIdChange(chat.id)}
+                          className={`px-2 py-1 rounded border text-xs font-body transition-colors ${
+                            active
+                              ? 'bg-secondary text-on-secondary border-secondary'
+                              : 'bg-surface text-ink border-line hover:bg-surface-2'
+                          }`}
+                        >
+                          {chat.title}{' '}
+                          <span className="font-mono opacity-80">({chat.id})</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {hasSearchedChats && detectedChats.length === 0 && (
+                  <p className="font-body text-xs text-ink-2">
+                    No recent group messages found. Add your bot to the Telegram group, send any
+                    message (e.g. <code className="font-mono text-ink">/start</code>) inside the
+                    group, then click <strong>Detect Groups</strong> again.
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
           {driveError && (
@@ -468,6 +695,31 @@ export const ExportDataModal: React.FC<ExportDataModalProps> = ({
               )}
             </div>
           )}
+
+          {telegramError && (
+            <div className="px-3.5 py-2.5 rounded border border-danger/35 bg-danger-soft text-danger font-body text-body-sm">
+              {telegramError}
+            </div>
+          )}
+
+          {telegramNotice && (
+            <div className="px-3.5 py-2.5 rounded border border-accent/70 bg-surface-2 text-ink font-body text-body-sm flex flex-wrap items-center justify-between gap-2">
+              <span className="flex-1 min-w-[200px]">{telegramNotice.message}</span>
+              {telegramNotice.showOpenTelegram && (
+                <a
+                  href="https://t.me/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-secondary text-on-secondary font-label text-xs hover:bg-ink shrink-0"
+                >
+                  <span>Open Telegram</span>
+                  <span className="material-symbols-outlined text-sm" aria-hidden="true">
+                    open_in_new
+                  </span>
+                </a>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Modal Footer */}
@@ -484,6 +736,25 @@ export const ExportDataModal: React.FC<ExportDataModalProps> = ({
               <span className="font-label text-label-md">Cancel</span>
             </button>
             <button
+              id="export-to-telegram-modal-btn"
+              type="button"
+              disabled={isSendingTelegram || targetRows.length === 0 || targetColumns.length === 0}
+              onClick={() => void handleExportExcelToTelegram()}
+              className="inline-flex items-center justify-center gap-gutter-xs px-3 py-1.5 rounded bg-accent text-on-accent font-semibold hover:bg-accent-hover disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary transition-colors duration-state-change ease-state-change whitespace-nowrap shrink-0"
+            >
+              <span
+                className={`material-symbols-outlined text-lg ${
+                  isSendingTelegram ? 'animate-spin' : ''
+                }`}
+                aria-hidden="true"
+              >
+                {isSendingTelegram ? 'progress_activity' : 'send'}
+              </span>
+              <span className="font-label text-label-md font-semibold">
+                {isSendingTelegram ? 'Sending...' : 'Export to Telegram'}
+              </span>
+            </button>
+            <button
               id="export-to-drive-modal-btn"
               type="button"
               disabled={isUploadingDrive || targetRows.length === 0 || targetColumns.length === 0}
@@ -494,7 +765,7 @@ export const ExportDataModal: React.FC<ExportDataModalProps> = ({
                 {isUploadingDrive ? 'progress_activity' : 'cloud_upload'}
               </span>
               <span className="font-label text-label-md">
-                {isUploadingDrive ? 'Uploading...' : 'Export to Google Drive'}
+                {isUploadingDrive ? 'Uploading...' : 'Export to Google'}
               </span>
             </button>
             <button
